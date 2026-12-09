@@ -1,4 +1,5 @@
-# Public CI for the agent skills repository: public content, shell script, and secret checks.
+# CI of this mirror, which scripts/sync-mirrors.sh generates from
+# latchet-dev/latchet. It checks the agent skills repository: public content, shell script, and secret checks.
 name: ci
 
 on:
