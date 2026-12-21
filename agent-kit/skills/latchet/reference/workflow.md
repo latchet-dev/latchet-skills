@@ -12,18 +12,21 @@ The [guardrails](guardrails.md) apply to every step.
 1. `latchet --version` must work. If it does not, install the CLI per
    [Install a Latchet node](<DOCS_URL>/operator/install.md). Do not vendor the
    binary into the project or commit it.
-2. `LATCHET_JOIN` must hold a join key that starts with `latchet1.` or `latchet1_`. If it does
-   not, stop and ask the human; never invent one or copy one from a file. Use
-   this wording:
+2. `LATCHET_JOIN` must hold a join key that starts with `latchet1.` or
+   `latchet1_`. If it does not, stop and ask the human. Never invent a key or
+   copy one from a file. Do not continue with a key that looks truncated, and do
+   not repeat a key the human pasted into the conversation.
 
-   > I need a Latchet join key for this project. On the machine that
-   > administers the network, run `latchet-server admin key create --tags <tags>`
-   > and put the join key it prints in my environment as `LATCHET_JOIN` (or tell me
-   > where to read it). Do not paste it into the project.
+   On the hosted service (`https://app.latchet.dev`) use this wording:
 
-   The join key printed by `latchet-server init` also works for a first test on one
-   machine. Do not continue with a join key that looks truncated, and do not repeat
-   a join key the human pasted into the conversation.
+   > I need a Latchet join key for this project. In the panel, open the
+   > network, select **Join keys**, then **New key**, and put the key it shows
+   > in my environment as `LATCHET_JOIN` (or tell me where to read it). Do not
+   > paste it into the project.
+
+   For a daemon on a machine the human is sitting at, `latchet login` prints a
+   link and a code to confirm in the browser. The SDK still reads
+   `LATCHET_JOIN`. For self-hosted servers, see [Self-hosted](#self-hosted).
 3. Read the project's own entry point and dependency files before editing.
 4. Establish what was asked for. "Add Latchet to this project" means: join,
    publish what the project serves, dial what it uses, draft a policy. Routing, a
@@ -104,11 +107,13 @@ the project root. Minimum for an acceptable draft:
 - `endpoints: []` unless the human explicitly asked for a public ingress;
 - no `{"src": ["*"], "dst": ["*"], "ports": ["*"]}` as the final policy.
 
-You cannot check a draft against the network yourself. Ask the human to run
-`latchet-server admin policy check latchet-policy.json` on the administration
-machine. It prints one line per test with the number of registered node pairs it
-checked, the reachability changes and the `widening` flag. A test that matched no
-node passed without checking anything: fix its selectors or say so in the report.
+### Check the draft
+
+You cannot check a draft against the live network yourself. On the hosted
+service, submitting the draft as a proposal (see section 5) validates it against
+the current policy and shows the human the added and removed reachability and
+whether the change widens access. For self-hosted servers, see
+[Self-hosted](#self-hosted).
 
 ### Routes, only when the task needs them
 
@@ -117,8 +122,17 @@ through a router node. Add one only for a target the project really uses and onl
 when the deployment includes a router the human set up.
 
 ```json
-{"routes": [{"name": "crm-db", "via": "node:connector1",
-  "targets": ["10.20.0.5"], "ports": ["tcp:5432"], "src": ["tag:saas"]}]}
+{
+  "routes": [
+    {
+      "name": "crm-db",
+      "via": "node:connector1",
+      "targets": ["10.20.0.5"],
+      "ports": ["tcp:5432"],
+      "src": ["tag:saas"]
+    }
+  ]
+}
 ```
 
 - Name the real router, targets, ports and sources. No `*` sources, no whole
@@ -136,24 +150,31 @@ Read [Recipe: mint an identity for a sub-agent](recipe-delegation.md) and
 
 ## 5. Hand the draft to the human
 
-You do not propose or apply policy. Give the operator these commands for the
-administration machine:
+You do not apply policy. A person approves it.
+
+Submit the draft as a proposal with an API token that has the `propose` scope.
+The human creates the token under **API tokens** in the panel
+(`https://app.latchet.dev`). A token cannot approve a proposal. The reviewer note (`note`) is optional.
+
+Set `ORG` and `NETWORK` to the organization and network IDs. Use `jq` to
+wrap the draft in `document`:
 
 ```sh
-latchet-server admin policy check latchet-policy.json
-latchet-server admin policy propose latchet-policy.json
+printf 'Authorization: Bearer %s\n' "$LATCHET_API_TOKEN" |
+  curl -X POST -H @- \
+  -H 'content-type: application/json' \
+  "https://app.latchet.dev/api/v1/orgs/${ORG}/networks/${NETWORK}/proposals" \
+  -d "$(jq -n --slurpfile draft latchet-policy.json '{document: $draft[0]}')"
 ```
 
-The operator reviews the added and removed reachability, routes, ingress and
-`widening`, then applies that exact proposal:
-
-```sh
-latchet-server admin policy apply "$PROPOSAL_ID" --yes-i-reviewed "$PROPOSAL_ID"
-```
+Tell the human to open the network's **Access** tab in the panel, review the
+proposal and select **Approve and apply**. Approval creates the new policy
+version; rejection leaves the current one in place.
 
 Any widening change, any route and any public ingress needs the human's explicit
 approval; wait for it. If they approve a different draft, rewrite the file rather
-than working around their decision.
+than working around their decision. For self-hosted servers, see
+[Self-hosted](#self-hosted).
 
 ## 6. Verify
 
@@ -179,7 +200,7 @@ permissive starting policy; the draft and its deny test do.
 Give the human:
 
 - the files you changed and the dependency you added, and how to run the project;
-- the draft policy and the exact commands to check, propose and apply it;
+- the draft policy and, for the hosted service, the proposal you submitted or, for a self-hosted server, the exact commands to check, propose and apply it;
 - the checks you ran with their output, and what you could not verify;
 - the draft's `widening` status as far as you could determine it, never a claim
   that a policy is applied;
@@ -191,9 +212,10 @@ Give the human:
 
 - Missing join key: ask the human (see Before you start).
 - An access is denied and the draft cannot fix it: run
-  `latchet doctor --json --connect NODE:PORT`, report the failing check, and give
-  the human the access you need in words and as a test case. The operator can run
-  `latchet-server admin policy explain SRC DST tcp:PORT`. Do not widen anything.
+  `latchet doctor --json --connect <node>:<port>`, report the failing check, and give
+  the human the access you need in words and as a test case. In the hosted panel,
+  the human can inspect recent denied connections under the network's
+  **Activity** tab and active rules under **Access**. Do not widen anything.
 - A routed target is denied: `latchet routes --json` shows no route that covers
   it, the source is outside the route's `src`, or the connector has its router
   role off (`latchet routes` says "router not enabled on the node"). Report which
@@ -204,3 +226,31 @@ Give the human:
   the token.
 - The relay or control plane is unreachable: run `latchet doctor --json` and
   report the failing check and its `hint`.
+
+## Self-hosted
+
+On a self-hosted `latchet-server`, the operator runs these commands on the administration
+machine (see [Operate a Latchet server](<DOCS_URL>/operator/server.md)):
+
+- **Join key**: ask the operator to run
+  `latchet-server --data /var/lib/latchet admin key create --tags <tags>` and pass the key in
+  `LATCHET_JOIN` (the join key printed by `latchet-server init` also works for a
+  first test on one machine).
+- **Check, propose and apply policy**:
+
+  ```sh
+  latchet-server --data /var/lib/latchet admin policy check latchet-policy.json
+  latchet-server --data /var/lib/latchet admin policy propose latchet-policy.json
+  latchet-server --data /var/lib/latchet admin policy apply '<proposal-id>' --yes-i-reviewed '<proposal-id>'
+  ```
+
+  `policy check` prints one line per test with the number of node pairs it
+  checked, the reachability changes and the `widening` flag; a test
+  that matched no node passed without checking anything.
+- **Explain a denial**: the operator can run
+  `latchet-server --data /var/lib/latchet admin policy explain <src> <dst> tcp:<port>`.
+- **Review node access requests**: after a node runs `latchet request`, the
+  operator runs `latchet-server --data /var/lib/latchet admin requests list`, then
+  `latchet-server --data /var/lib/latchet admin requests approve <id>` (which creates a pending policy
+  proposal to review and apply with `admin policy apply`) or
+  `latchet-server --data /var/lib/latchet admin requests deny <id> --note "..."`.

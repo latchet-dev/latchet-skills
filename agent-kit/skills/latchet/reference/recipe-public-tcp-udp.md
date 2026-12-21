@@ -1,9 +1,12 @@
 # Recipe: publish a private TCP or UDP service with your own nginx
 
-Use this setup when a TCP or UDP service inside a private Latchet network (a
-game server, for example) needs to accept connections from the public internet.
-The public side is your own nginx and firewall on a machine you control that
-runs a Latchet node.
+Make a TCP or UDP service inside a private Latchet network, such as a game
+server, reachable from the public internet. Public ingress on the hosted service
+(https://app.latchet.dev) is HTTPS-only, so raw TCP and UDP go through your own
+nginx and firewall on a machine that joins the network.
+
+The network administrator reviews and applies each proposal. The operator
+configures nginx and the firewall. Agents can draft changes for review.
 
 ## Architecture
 
@@ -36,15 +39,24 @@ latchet expose add 8080 --target 127.0.0.1:8080 --json
 
 ### 2. Allow `edge` to reach `app:8080` in policy
 
-Because `policy propose` replaces the entire policy document, export your
-current policy first so you keep existing rules, routes, and `endpoints`:
+A policy proposal replaces the whole policy document, so start from the current
+policy. In the panel, open the
+network and select **Access** → **Show the effective policy document**, or fetch
+it with an API token. Set `ORG` and `NETWORK` to the organization and network IDs.
 
 ```sh
-latchet-server admin policy show > latchet-policy.json
+printf 'Authorization: Bearer %s\n' "$LATCHET_API_TOKEN" |
+  curl -fsS -H @- \
+  "https://app.latchet.dev/api/v1/orgs/${ORG}/networks/${NETWORK}/policy"
 ```
 
-Add the allow rule and tests below into the exported `latchet-policy.json`
-(preserving existing entries in `rules`, `tests`, `routes`, and `endpoints`):
+The policy is the `document` field of the response.
+
+The starter rule allows every port, including TCP 22. Ask the administrator
+to review existing traffic and replace that rule and its starter tests with
+explicit rules and tests for the access the network needs. Keep other rules,
+tests, routes and endpoints. Add the following entries if `edge` should have
+access to TCP 8080 but not TCP 22 on `app`.
 
 ```json
 // Add to "rules":
@@ -55,13 +67,9 @@ Add the allow rule and tests below into the exported `latchet-policy.json`
 {"src": "node:edge", "dst": "node:app", "port": "tcp:22", "expect": "deny"}
 ```
 
-Check, propose, review, and apply the updated policy on your control plane:
-
-```sh
-latchet-server admin policy check latchet-policy.json
-latchet-server admin policy propose latchet-policy.json
-latchet-server admin policy apply <proposal-id> --yes-i-reviewed <proposal-id>
-```
+Submit the updated document as a proposal in the panel (**Access**) or through
+the REST API (`POST /api/v1/orgs/<org>/networks/<network>/proposals` with
+`{"document": <policy>}`). Ask the administrator to review the diff and select **Approve and apply**.
 
 ### 3. Forward the port onto loopback on the public node
 
@@ -111,9 +119,9 @@ From an external machine outside the private network, connect to `edge`'s
 public IP on port `8443`:
 
 ```sh
-curl -fsS http://<EDGE_PUBLIC_IP>:8443/
+curl -fsS http://<edge-public-ip>:8443/
 # Or for a raw TCP service:
-nc -vz <EDGE_PUBLIC_IP> 8443
+nc -vz <edge-public-ip> 8443
 ```
 
 ## UDP example
@@ -130,8 +138,11 @@ latchet expose add 27015 --target 127.0.0.1:27015 --udp --json
 
 ### 2. Allow `udp:27015` in policy
 
-Export the current policy with `latchet-server admin policy show > latchet-policy.json`
-and add this rule and tests without removing existing `rules` or `endpoints`:
+Start from the current policy under **Access** in the panel (or `GET .../policy`).
+If it still allows all traffic, ask the administrator to replace the starter
+rule and its tests with explicit rules and tests for required traffic.
+Keep other entries. Add these examples if `edge` should reach UDP 27015 but
+not TCP 22 on `app`.
 
 ```json
 // Add to "rules":
@@ -142,13 +153,8 @@ and add this rule and tests without removing existing `rules` or `endpoints`:
 {"src": "node:edge", "dst": "node:app", "port": "tcp:22", "expect": "deny"}
 ```
 
-Check, propose, and apply the updated policy:
-
-```sh
-latchet-server admin policy check latchet-policy.json
-latchet-server admin policy propose latchet-policy.json
-latchet-server admin policy apply <proposal-id> --yes-i-reviewed <proposal-id>
-```
+Submit the updated document as a proposal in the panel (**Access**) or through
+`POST .../proposals`. Ask the administrator to review the diff and select **Approve and apply**.
 
 ### 3. Forward UDP onto a distinct loopback port on the public node
 
@@ -181,7 +187,7 @@ ufw allow 27015/udp
 From an external machine, send a UDP datagram to `edge`:
 
 ```sh
-printf 'hello\n' | nc -u -w 2 <EDGE_PUBLIC_IP> 27015
+printf 'hello\n' | nc -u -w 2 <edge-public-ip> 27015
 ```
 
 ## Preserving the real client IP (TCP only)
@@ -197,15 +203,9 @@ address. To pass the external client's real IP to a PROXY-aware TCP backend on
    latchet expose add 8081 --target 127.0.0.1:8081 --json
    ```
 
-2. Export the active policy (`latchet-server admin policy show > latchet-policy.json`),
+2. Start from the active policy under **Access** in the panel (or `GET .../policy`),
    add `{"src": ["node:edge"], "dst": ["node:app"], "ports": ["tcp:8081"]}` and
-   allow/deny tests, then check, propose, and apply it:
-
-   ```sh
-   latchet-server admin policy check latchet-policy.json
-   latchet-server admin policy propose latchet-policy.json
-   latchet-server admin policy apply <proposal-id> --yes-i-reviewed <proposal-id>
-   ```
+   allow/deny tests, submit the proposal, and wait for administrator approval.
 
 3. Forward `127.0.0.1:18081` on `edge` to `app:8081`:
 
@@ -255,7 +255,7 @@ address. To pass the external client's real IP to a PROXY-aware TCP backend on
 
    ```sh
    ufw allow 8444/tcp
-   curl -fsS http://<EDGE_PUBLIC_IP>:8444/
+   curl -fsS http://<edge-public-ip>:8444/
    ```
 
 Keep the Latchet policy rule restricted to `node:edge` when the backend trusts
@@ -278,3 +278,17 @@ public ports:
 - Open only the exact TCP or UDP ports each service needs (for example `ufw allow 8443/tcp` or `ufw allow 27015/udp`).
 - Keep `limit_conn` on every public TCP `stream` server block.
 - Apply host firewall rate limits (`nftables` or `iptables`) on public UDP ports.
+
+## Self-hosted
+
+On a self-hosted server, the administrator exports, checks, proposes and applies policy changes on the
+administration machine (see [Operate a Latchet server](<DOCS_URL>/operator/server.md)):
+
+```sh
+latchet-server --data /var/lib/latchet --json admin policy show |
+  jq '.document' > latchet-policy.json
+# Edit latchet-policy.json to add the rule and tests, then:
+latchet-server --data /var/lib/latchet admin policy check latchet-policy.json
+latchet-server --data /var/lib/latchet admin policy propose latchet-policy.json
+latchet-server --data /var/lib/latchet admin policy apply <proposal-id> --yes-i-reviewed <proposal-id>
+```

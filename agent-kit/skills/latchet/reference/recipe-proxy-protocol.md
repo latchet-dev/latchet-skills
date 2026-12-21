@@ -1,29 +1,25 @@
 # Recipe: pass Latchet identity to an HTTP proxy
 
-A Latchet node that publishes an HTTP service can pass the calling node's
-identity to the proxy in front of the service. The node writes a PROXY
-protocol version 2 header, the proxy reads the two Latchet TLVs and turns them
-into request headers, and the backend sees who really connected. The proxy
-must delete any headers of the same name that the client sent, or a caller
-could claim any identity it likes.
-
-This recipe uses HAProxy 3.0.
+Pass the calling node's name and tags to an HTTP service, so the backend knows
+who connected. The node adds a PROXY protocol header, and the proxy in front of
+the service turns it into request headers. This recipe uses HAProxy 3.0.
 
 ## Publish the service with the PROXY header
 
-Run the daemon with the join key in its environment. Once `status --json` shows
-`"ready":true`, publish the proxy port with `--proxy-protocol`
-(TCP only):
+Sign in with `latchet --state-dir /tmp/latchet-service login --name service`.
+Alternatively, set `LATCHET_JOIN` to a join key from **Join keys** in the panel
+and run `latchet --state-dir /tmp/latchet-service up --name service`.
+
+In another terminal, check the status. Publish the TCP port once `ready` is true.
 
 ```sh
-latchet --state-dir /tmp/latchet-service up --name service &
 latchet --state-dir /tmp/latchet-service status --json
 latchet --state-dir /tmp/latchet-service expose add 18081 --target 127.0.0.1:18081 --proxy-protocol --json
 ```
 
-The node opens the published port in the network and writes one PROXY
-protocol version 2 header on every accepted connection before the application
-bytes. The header carries:
+The node writes one PROXY protocol version 2 header at the start of every
+connection. The source address is the calling node's `ip6` and the destination
+is this node's `ip6`. The header also carries:
 
 | TLV | Meaning |
 |---|---|
@@ -35,8 +31,9 @@ the wire format.
 
 ## Put HAProxy in front of the backend
 
-The proxy listens with `accept-proxy` so it expects the header, removes any
-client-supplied identity headers, then sets them from the TLVs:
+The proxy listens with `accept-proxy` so it expects the header. It must delete
+any identity headers the client sent, or a caller could claim any identity. Then
+it sets them from the TLVs:
 
 ```haproxy
 global
@@ -79,12 +76,18 @@ docker run -d --name latchet-haproxy \
 
 ## Verify
 
-Start a second node with its own join key. Wait for it to register before
-starting the forward, then send an identity header that the proxy must replace:
+Set `LATCHET_JOIN` to a separate join key for the client.
 
 ```sh
 latchet --state-dir /tmp/latchet-client up --name client &
 latchet --state-dir /tmp/latchet-client status --json
+```
+
+Once the client is ready, ask the administrator to allow `client` to reach
+`service` on `tcp:18081`. After approval, start the forward and send headers
+that the proxy must replace.
+
+```sh
 latchet --state-dir /tmp/latchet-client forward add 18443 service:18081
 curl -sS -H 'X-Latchet-Node: forged' -H 'X-Latchet-Tags: forged' http://127.0.0.1:18443/
 ```

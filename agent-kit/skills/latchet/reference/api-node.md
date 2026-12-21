@@ -1,14 +1,10 @@
 # Node.js SDK quick reference
 
-Package: `latchet` (Apache-2.0), Node.js 22 or newer. The package on the
-download site carries the native addon for Linux x64; on other platforms build
-it from source.
+Package: `latchet` (Apache-2.0), Node.js 22 or newer. `npm install latchet`
+picks the native addon for macOS, Linux x64, arm64 and riscv64, and Windows; on other
+platforms build it from source.
 
 Install per [Installing an SDK](install-sdk.md).
-
-<!-- sdk-footprint:node -->
-Measured footprint on Linux x64 (`v0.1.0`): **5.0 MiB** native `.node` addon (**2.3 MiB** `.tgz` tarball; 4.2 MiB addon on macOS arm64) and **16.9 MiB** idle memory increment ([size and memory table](<DOCS_URL>/resource-usage.md)).
-<!-- /sdk-footprint:node -->
 
 ## Join
 
@@ -24,6 +20,16 @@ A node has to be told where its key lives. `stateDir` keeps the key and the
 name across runs. `ephemeral: true` keeps the key in memory and writes nothing
 to disk. Passing neither rejects with `invalid_argument`. A state
 directory contains the node key; never commit it.
+
+`name` is a requested name on the first registration. In an unlocked network, if
+another node already holds that name, the control plane assigns a numbered
+suffix (such as `api-2`) instead of failing; read `node.name` to see the
+assigned name. In a locked network, a collision fails with `name_taken`.
+
+An SDK node runs inside your Node.js process and does not open a CLI daemon
+socket (`daemon.sock`), so CLI commands such as `latchet status`, `latchet down`
+and `latchet doctor` cannot inspect or stop it. Use `node.status()`,
+`node.peers()` and `node.shutdown()` from your application.
 
 The addon runs the node on a thread of its own, so a process whose only work is
 the node (a small bridge or a supervisor) has no JavaScript handle left and exits
@@ -47,16 +53,23 @@ exposed.port                                // 8000
 exposed.close()
 
 // Reach a published port: a Duplex stream.
+import { once } from 'node:events'
+
 const db = await node.dial('db', 5432)
+let reply = ''
+db.on('data', (chunk) => { reply += chunk.toString() })
+const ended = once(db, 'end')
 db.write('select 1\n')
-db.on('data', (chunk) => process.stdout.write(chunk))
 db.end()
-await db.waitClosed()   // the peer acknowledged everything written
+await db.waitClosed()   // the peer's transport acknowledged what we wrote
+await ended             // wait for the peer's reply to finish before shutdown
 ```
 
 `end()` only queues the FIN. `await stream.waitClosed()` returns once the peer's
-transport has acknowledged every byte written, and rejects when the peer stopped
-reading first: await it after `end()` to know the peer got everything.
+transport has acknowledged every byte you wrote, and rejects when the peer
+stopped reading first. It covers only the write direction: to receive the peer's
+reply before closing the stream or calling `node.shutdown()`, read the stream to
+`'end'` (for example with `once(stream, 'end')` or `for await (const chunk of stream)`).
 
 ## Shut down
 
@@ -78,7 +91,7 @@ const proxyUrl = await node.proxy()     // HTTP CONNECT URL with a token
 
 node.whois('127.0.0.1', 53122)           // peer behind an exposed connection
 node.peers()                            // PeerInfo[]
-node.status()                           // { state, nodeId, name, ip, network, mapVersion, peers }
+node.status()                           // { state, nodeId, name, ip6, network, mapVersion, peers }
 for await (const event of node.events()) { /* 'connection', 'path_changed', ... */ }
 // The stream is bounded. An iterator that falls behind loses the oldest events
 // and gets { type: 'lagged', missed } in their place: read node.status() then.
@@ -87,14 +100,15 @@ await node.shutdown()
 
 The event stream is a discriminated union; `event.type` is one of
 `netmap_applied`, `netmap_rejected`, `control`, `path_changed`, `connection`,
-`ingress`. A `connection` event carries `peer`, `proto`, `port`, `result`.
+`udp_drop`, `shutdown_incomplete`, `lagged`, `ingress`. A `connection` event
+carries `peer`, `proto`, `port`, `result`.
 
 ## UDP
 
 ```js
 const listener = await node.bindUdp(5353)       // publishes udp:5353
 const { data, peer } = await listener.recvFrom()
-await listener.sendTo(peer, Buffer.from('pong'))
+listener.sendTo(peer, Buffer.from('pong'))
 
 const socket = await node.dialUdp('dns', 53)
 socket.send(Buffer.from('ping'))
@@ -148,3 +162,9 @@ try {
 ```
 
 See [Handling errors](error-codes.md). TUN mode is not part of this SDK.
+
+## Size and memory
+
+<!-- sdk-footprint:node -->
+Measured footprint on Linux x64 (`v0.2.0`): **5.1 MiB** native `.node` addon (**2.4 MiB** `.tgz` tarball; 4.6 MiB addon on macOS arm64) and **17.0 MiB** idle memory increment ([size and memory table](<DOCS_URL>/resource-usage.md)).
+<!-- /sdk-footprint:node -->

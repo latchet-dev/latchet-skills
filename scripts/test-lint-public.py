@@ -110,6 +110,15 @@ class ProseLintTests(unittest.TestCase):
         errs_mail = self._run_on_file("SECURITY.md", mail_body)
         self.assertTrue(any("email address" in e for e in errs_mail), errs_mail)
 
+    def test_browser_socket_exemption_in_repo_and_go_mirror(self):
+        socket = 'exists("/tmp/.' + "X" + "11" + "-unix/" + "X" + '0")\n'
+        self.assertEqual(self._run_on_file("crates/latchet-cli/src/sys/browser.rs", socket), [])
+        self.assertEqual(self._run_on_file("native/crates/latchet-cli/src/sys/browser.rs", socket), [])
+        errs_other = self._run_on_file("crates/latchet-cli/src/sys/other.rs", socket)
+        self.assertTrue(any("project plan ID" in e for e in errs_other), errs_other)
+        errs_unrelated = self._run_on_file("native/crates/latchet-cli/src/sys/browser.rs", "// " + "P" + "1\n")
+        self.assertTrue(any("project plan ID" in e for e in errs_unrelated), errs_unrelated)
+
     def test_workflow_action_sha_pinning(self):
         unpinned = (
             "name: ci\non:\n  workflow_dispatch:\njobs:\n  test:\n    runs-on: ubuntu-latest\n"
@@ -167,6 +176,33 @@ class ProseLintTests(unittest.TestCase):
             en_path.write_text(en_text + "\nUpdated line.\n", encoding="utf-8")
             errs_stale = list(lint.content_errors(root, ["docs/zh/sample.md"]))
             self.assertTrue(any("docs/zh/sample.md: translation is behind English source" in e for e in errs_stale), errs_stale)
+
+
+class PrebuiltLibraryTests(unittest.TestCase):
+    NAME = "lib/linux_amd64/liblatchet_ffi.a"
+
+    def _check(self, content, listed_digest, source=True):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "lib" / "linux_amd64").mkdir(parents=True)
+            (root / self.NAME).write_bytes(content)
+            (root / "lib" / "SHA256SUMS").write_text(f"{listed_digest}  {self.NAME}\n")
+            names = {self.NAME, "lib/SHA256SUMS"} | ({"lib/SOURCE"} if source else set())
+            return list(lint.prebuilt_errors(root, names))
+
+    def test_a_listed_library_passes(self):
+        data = b"!<arch>\n\0binary"
+        self.assertEqual(self._check(data, hashlib.sha256(data).hexdigest()), [])
+
+    def test_a_changed_library_is_reported(self):
+        data = b"!<arch>\n\0binary"
+        errs = self._check(data + b"x", hashlib.sha256(data).hexdigest())
+        self.assertTrue(any("does not match" in e for e in errs), errs)
+
+    def test_the_source_revision_is_required(self):
+        data = b"!<arch>\n\0binary"
+        errs = self._check(data, hashlib.sha256(data).hexdigest(), source=False)
+        self.assertTrue(any("lib/SOURCE" in e for e in errs), errs)
 
 
 if __name__ == "__main__":

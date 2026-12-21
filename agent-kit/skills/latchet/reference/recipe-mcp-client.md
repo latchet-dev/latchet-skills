@@ -1,8 +1,8 @@
 # Recipe: reach an in-network MCP server from an MCP client
 
-The client is the process that speaks MCP; the node is what carries the
-connection. Two shapes work, and both keep the server's port unpublished to the
-host.
+The client is the process that speaks MCP, and the node carries the connection.
+Two shapes work: forward the port, or use the loopback proxy. Both keep the
+server's port off the host network.
 
 ## Forward the port, then point the client at loopback
 
@@ -29,26 +29,26 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-With the CLI, `latchet forward add 18080 db-tools:8080` does the same for a client you
-cannot change: it reads its MCP server URL from a local port.
+For a client you cannot change, `latchet forward add 18080 db-tools:8080` does
+the same from the CLI.
 
 ## Use the proxy instead
 
-If the client supports proxies, use HTTP CONNECT for `https://` targets or
-SOCKS5 for plain `http://` targets. For a plain HTTP MCP endpoint, select the
-SOCKS5 URL. If you use `latchet proxy --json`, capture its output in your
-wrapper rather than printing it.
+If the client supports proxies, use HTTP CONNECT for `https://` targets and
+SOCKS5 for plain `http://` targets. A plain HTTP MCP endpoint needs the SOCKS5
+URL. If you use `latchet proxy --json`, capture its output in your wrapper
+rather than printing it.
 
-Pass the SOCKS5 URL through the client’s proxy configuration, then initialize
-a session and list tools. The URL is a credential: keep it out of logs, shell
+Pass the URL through the client's proxy configuration, then initialize a
+session and list tools. The URL is a credential: keep it out of logs, shell
 arguments and committed configuration.
 
 ## Configuration for MCP hosts
 
 MCP hosts keep their server list in a JSON file (Claude Desktop and most
-compatible hosts read the same `mcpServers` shape). The server is **inside the
-private network**, so the host must not point at it directly; forward the MCP
-server's port and give the host a loopback URL:
+compatible hosts read the same `mcpServers` shape). The server is inside the
+private network, so the host cannot reach it directly. Forward the MCP server's
+port and give the host a loopback URL:
 
 ```json
 {
@@ -60,13 +60,15 @@ server's port and give the host a loopback URL:
 }
 ```
 
-The forward has to run first. Two ways to guarantee the ordering:
+The forward has to run before the host. Two ways to guarantee that:
 
 - start the node as part of the host's start-up (a wrapper script that runs
   `latchet up`, then `latchet forward add 18080 db-tools:8080`, then the host), or
 - run the forwarding node as a separate supervised process and document that the
-  host needs it. A forward made with the SDK lives as long as its process; one
-  made with `latchet forward add` is saved and comes back when the daemon starts.
+  host needs it.
+
+A forward made with the SDK lives as long as its process. One made with
+`latchet forward add` is saved and comes back when the daemon starts.
 
 For a host that starts stdio servers itself, do not wrap the remote MCP server in
 a local command. Publish the server's HTTP transport and forward it; a stdio
@@ -74,16 +76,20 @@ server has no network transport to carry.
 
 ## When the MCP server is off-network
 
-If the server runs in a customer network behind a connector, the node routes the
-connection and the forward target is the server's host name:
+If the server runs in a customer network behind a connector node, use a routed
+forward with the CLI daemon so the MCP host still connects to
+`http://127.0.0.1:18080/mcp`:
 
-```python
-forward = await node.forward(18080, "tools.corp.internal", 8080)
+```sh
+latchet forward add 18080 --via connector1 tools.corp.internal:8080
 ```
 
-The route has to exist (the human approved it), and the MCP server's host must
-resolve on the router. Nothing changes in the host configuration: it still sees
-`http://127.0.0.1:18080/mcp`.
+For an MCP client that supports a proxy in Python, use `await node.socks5_proxy()`
+and point the client at `http://tools.corp.internal:8080/mcp` (the SDK's
+`node.forward()` resolves network members only, whereas the loopback proxy
+matches routes automatically). The route must be approved under **Access** in
+the panel (https://app.latchet.dev), and the host name must resolve on the
+connector.
 
 ## Guardrails
 

@@ -16,11 +16,7 @@ In the Latchet Agent Skill, the profile tool replaces the placeholders {client} 
 
    Selectors must be `node:<name>` or `tag:<tag>`; wildcards are refused.
 3. A fragment is already a complete `latchet-policy.json` for that one service, with `endpoints` empty. To merge several services into one draft, concatenate their `rules` and their `tests` and keep one `endpoints` list; add `routes` only when the deployment has a router. Keep every deny test.
-4. Check the draft read-only and let the human propose it:
-
-   ```sh
-   latchet-server --data DIR admin policy check latchet-policy.json
-   ```
+4. Submit the draft as a proposal on the hosted service (`https://app.latchet.dev`, see [Add Latchet to a project](workflow.md#5-hand-the-draft-to-the-human)) or hand `latchet-policy.json` to the human to review and approve in the panel's **Access** tab. On a self-hosted server, see the [Self-hosted](policy-guide.md#self-hosted) section of the policy guide to check and propose the draft with `latchet-server`.
 
 ## Profiles
 
@@ -112,7 +108,7 @@ Self-hosted Git service with an HTTP web UI and API, plus an optional SSH server
 
 | Port | Protocol | Why |
 | --- | --- | --- |
-| 22 | tcp | The SSH side of Gitea is a second authentication surface with its own keys. Publish HTTP on 3000 by default; if SSH is needed, put it on its own tagged node and approve that tag separately. |
+| 22 | tcp | The SSH side of Gitea is a second authentication surface with its own keys. Publish HTTP on 3000 by default; if SSH is needed, put it on its own tagged node and ask the administrator to approve that tag separately. |
 
 **Policy fragment:** generate with `scripts/profile render gitea --client node:app --server node:gitea`.
 

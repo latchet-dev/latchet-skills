@@ -6,105 +6,179 @@ accepts these global flags:
 | Flag | Meaning |
 |---|---|
 | `--json` | Print one JSON object instead of human text. Every value below is the JSON form. |
-| `--state-dir DIR` | State directory for the daemon socket and node identity (also read from `LATCHET_STATE_DIR`). `latchet up` defaults to the platform user state directory. Client commands check user directories first and fall back to the system service directory (`/var/lib/latchet` on Linux/macOS, `%ProgramFiles%\Latchet\state` on Windows) when omitted. |
-| `--join KEY` | Join key, in the full form or the short `latchet1_` form. Prefer the `LATCHET_JOIN` environment variable; the flag reads it by default. |
+| `--state-dir <dir>` | State directory for the daemon socket and node identity (also read from `LATCHET_STATE_DIR`). `latchet up` defaults to the platform user state directory, and refuses to start a second daemon when a system (`/var/lib/latchet` on Linux/macOS, `%ProgramFiles%\Latchet\state` on Windows) or per-user (`~/.latchet`, `%LOCALAPPDATA%\Latchet\state`) installation is already present unless `--state-dir` is explicit. Client commands (`status`, `login`, `down`, `logout`, and others) prefer a running daemon and otherwise default to an installed per-user or system service directory (even when empty or deleted) when `--state-dir` is omitted. |
+| `--join <key>` | Join key, in the full form or the short `latchet1_` form. Prefer the `LATCHET_JOIN` environment variable; the flag reads it by default. |
 
-Errors, also with `--json`, are one object: `{"code": "...", "message": "...",
-"hint": "...", "docs_url": "..."}`, printed on standard output, with exit status 1.
-`latchet up` exits with status 78 instead when the node has no identity and no join key, or its saved state cannot be used (`join_secret_required`, `state_old`, `state_corrupt`): starting again cannot help, so the systemd unit does not restart it.
+Errors, also with `--json`, are one object printed on standard output, with
+exit status 1 (including command-line argument and subcommand parse errors, which report `invalid_argument`):
+
+```json
+{
+  "code": "not_running",
+  "message": "...",
+  "hint": "...",
+  "docs_url": "..."
+}
+```
+
 `docs_url` is the troubleshooting section for that code. Without `--json` the
 same link is the last line, `docs: URL`. Branch on `code`, never on the message.
 
+At startup, `latchet up` exits with status 78 for `join_secret_required`,
+`state_old`, `state_corrupt`, `node_removed` or `node_expired`. The systemd
+unit leaves the service stopped.
+
 ## Daemon
 
-Set `LATCHET_JOIN` before starting:
+Sign in with your Latchet account from the browser:
+
+```sh
+latchet login --state-dir /tmp/state-api            # prints a link and a code on stderr
+latchet login --no-browser --json                   # pending, approved, then saved for an installed service
+```
+
+`latchet login` asks the hosted service for a link and a code. It opens the
+link in the browser when the session has one (never over SSH) and waits until
+the person signs in, picks the network and confirms. Then it starts the node
+with TUN by default for a fresh, persistent login as root or Administrator
+unless you request a local proxy. When a system or per-user service is
+installed and `--state-dir` is omitted, it saves the node identity in that
+service's state directory and starts the service if permitted (otherwise
+printing the start command). Login passes the name and saves `--tun` (with
+automatic DNS), `--local-proxy`, `--router`, `--gateway` and `--relay` across
+service restarts. Put other startup options in the service command or use
+a separate `--state-dir` to run in the foreground. The join key is used
+once and is never printed.
+
+Foreground login takes the options of `latchet up`. Both modes accept
+
+* `--server <url>` (`LATCHET_LOGIN_SERVER`, default `https://app.latchet.dev`).
+* `--no-browser`: print the link and code instead of opening the browser.
+* `--network <network-id>`: the network the person copied the command from. The
+  confirmation page selects it and the person still confirms. A network the
+  person cannot use is ignored and the page lets them choose.
+
+Without `--name` the node gets the name chosen in the browser. `latchet login`
+takes no `--join`.
+
+With `--json` the first line has `"login":"pending"`, `verification_uri`,
+`verification_uri_complete`, `user_code` and `expires_in`. The second has
+`"login":"approved"`, `network` and `node`. This confirms browser approval.
+
+When login saves the identity for an installed service, a third line reports
+`"login":"saved"`, `network`, `node`, `state_dir` and `service_started`.
+If `service_started` is false, login still exits successfully and the line
+includes `start_command`. Run that command to start the service.
+
+It stops with an error when:
+
+* the person refuses (`forbidden`);
+* the code runs out (`timeout`; run it again);
+* the service is rate limiting (`rate_limited`);
+* the machine already belongs to a network (run `latchet logout` first);
+* the server is self-hosted (`unsupported`; self-hosted servers use join keys).
+
+For unattended hosts, containers, CI or self-hosted servers, set `LATCHET_JOIN`
+and run `latchet up`:
 
 ```sh
 latchet up --name api --state-dir /tmp/state-api
 ```
 
-With a Latchet account and no join key, sign in from the browser instead:
+`latchet up` runs the daemon in the foreground. `--name` is a requested name on
+the first registration: in an unlocked network, if another node already holds
+that name, the control plane assigns a numbered suffix (such as `api-2`) and
+logs a warning; in a locked network, a collision fails with `name_taken`. Once
+connected, it prints the network it joined. If the daemon is waiting for
+`--join-file`, write the join key to that file. To sign in with a browser,
+stop the daemon with `latchet down` first. Run `latchet login` in the same
+state directory.
+When `--state-dir` and `LATCHET_STATE_DIR` are omitted and a system or per-user
+installation already exists on the machine, `latchet up` exits non-zero and
+points to that service instead of starting a second daemon; pass `--state-dir`
+explicitly if you want another daemon.
 
-```sh
-latchet login --state-dir /tmp/state-api            # prints a link and a code on stderr
-latchet login --no-browser --json                   # one JSON line with the link and code, then one when approved
-```
-
-`latchet login` asks the hosted service for a link and a short code, opens the
-link in the browser when the session has one (never over SSH), waits until the
-person signs in, picks the network and confirms, and then starts the node exactly as
-`latchet up --join` does. It takes the options of `latchet up`, plus
-`--server URL` (`LATCHET_LOGIN_SERVER`, default `https://app.latchet.dev`) and
-`--no-browser`. Without `--name` the node gets the name chosen in the browser.
-The join key it receives is used once and is never printed. With `--json` the
-first line has `"login":"pending"`, `verification_uri`,
-`verification_uri_complete`, `user_code` and `expires_in`; the second has
-`"login":"approved"`, `network` and `node`. It stops with an error when the
-person refuses (`forbidden`), the code runs out (`timeout`; run it again), the
-server is rate limiting (`rate_limited`), or the machine already belongs to a
-network (`down --logout` first). A self-hosted server answers `unsupported`
-because it uses join keys. `latchet login` takes no `--join`.
-
-From another terminal, use the same state directory to inspect or stop the node:
+From another terminal, use the same state directory to inspect or stop a CLI
+daemon (embedded SDK nodes run inside their host application without a
+`daemon.sock`, so CLI commands pointed at an SDK state directory report
+`not_running` and name the running SDK process instead of inspecting or stopping
+it):
 
 ```sh
 latchet status --json --state-dir /tmp/state-api
 latchet status --live --state-dir /tmp/state-api    # exit 0 while daemon is healthy
-latchet status --ready --state-dir /tmp/state-api   # exit 0 when registered with a map
+latchet status --ready --state-dir /tmp/state-api   # exit 0 when the node can reach peers
+latchet version --json                              # print version and commit (same as --version --json)
 latchet peers --json --state-dir /tmp/state-api
 latchet services --json --state-dir /tmp/state-api
 latchet down --state-dir /tmp/state-api
 latchet logout --state-dir /tmp/state-api           # leave the network, then stop
+latchet uninstall                                   # remove service and binary, keep state
+latchet uninstall --purge --yes --json              # also log out and delete state/config
 ```
 
-In containers and Kubernetes, declare exposed ports, local forwards, and router
-consent at startup:
+In containers and Kubernetes, declare these at startup:
 
-* `--config FILE` (`LATCHET_CONFIG`): line-based config (`expose ...`,
-  `forward ...`, `router on|off`, `local-proxy [ADDRESS:PORT]`) or JSON (`"local_proxy"`),
+* `--config <file>` (`LATCHET_CONFIG`): line-based config (`expose ...`,
+  `forward ...`, `router on|off`, `relay on|off`, `local-proxy [<address>:<port>]`) or JSON (`"local_proxy"`, `"relay"`),
   watched for live reloads (including Kubernetes ConfigMap updates) without
   restarting. The `local-proxy` address is read once, at start.
-* `--expose SPEC` (`LATCHET_EXPOSE`) and `--forward SPEC` (`LATCHET_FORWARD`):
+* `--expose <spec>` (`LATCHET_EXPOSE`) and `--forward <spec>` (`LATCHET_FORWARD`):
   repeatable CLI flags or semicolon/newline-separated environment variables with
   the arguments of `latchet expose add` and `latchet forward add`.
 * `LATCHET_ROUTER`: `on`/`off` (`true`/`false`, `1`/`0`).
-* `--join-file FILE` (`LATCHET_JOIN_FILE`): wait for a mounted Secret file to
-  become non-empty on first registration.
-* `--state-secret SECRET` (`LATCHET_STATE_SECRET`, optional
+* `--relay <on|off>` (`LATCHET_RELAY`): enable or disable peer-relay hosting at
+  start (default `on` for daemons). This option overrides `relay` in the config
+  file, including after a reload.
+* `--join-file <file>` (`LATCHET_JOIN_FILE`): on the first start, wait for a
+  mounted Secret file to become non-empty.
+* `--state-secret <secret>` (`LATCHET_STATE_SECRET`, optional
   `--state-secret-namespace` / `LATCHET_STATE_SECRET_NAMESPACE`): persist node
   state in a Kubernetes Secret instead of a volume.
 
 ### Settings
 
-Change a setting of a node with `latchet set NAME VALUE`:
+Change a setting of a node with `latchet set <setting> <value>`:
 
 ```sh
 latchet set router on --state-dir /tmp/connector1     # no restart needed
 latchet set router off --state-dir /tmp/connector1    # refuses from the next request
+latchet set relay off                                 # stop peer-relay hosting immediately
+latchet set relay on                                  # re-enable peer-relay hosting
 latchet set tun on
 latchet set gateway on
-latchet set local-proxy on                            # or off, or 127.0.0.1:PORT
+latchet set local-proxy on                            # or off, or 127.0.0.1:<port>
 ```
 
-The four settings are `router`, `tun`, `gateway` and `local-proxy`. Each one is
-saved in the state directory and kept at the next start. `router` switches at once.
+The five settings are `router`, `relay`, `tun`, `gateway` and `local-proxy`. A persistent node
+saves them in its state directory and keeps them across restarts. `router` and `relay` switch at once
+without restarting the daemon (`relay` defaults to `on` for eligible daemons; setting `relay off`
+tears down hosted peer-relay sessions immediately and cannot be overridden by an administrator).
 The other three make the daemon start the node again inside its own process, which
 takes a few seconds and keeps the identity of the node. If the new setting cannot
 start, for example because there is no permission for TUN, the node goes back to
 the previous settings and `latchet set` prints why. `tun` and `gateway` need the
 permission the installer grants with `--tun` and `--gateway`. A setting that the
-start command (`latchet up --tun`, `--gateway`, `--router`, `--local-proxy`,
-`LATCHET_ROUTER`, `LATCHET_LOCAL_PROXY`) or the `--config` file declares wins at
+start command (`latchet up --tun`, `--gateway`, `--router`, `--relay`, `--local-proxy`,
+`LATCHET_ROUTER`, `LATCHET_RELAY`, `LATCHET_LOCAL_PROXY`) or the `--config` file declares wins at
 every start, and `latchet set` refuses to change it; change it where the node is
-started. A node started with `--ephemeral` saves no settings, so `latchet set`
-refuses there too. With no daemon running, `latchet set` saves the setting, and
-the node uses it when it starts.
+started. With no daemon running, `latchet set` saves the setting for the next start.
+
+On a node started with `--ephemeral`, `latchet set` can change `router` and
+`relay` until the node stops. Pass `--tun`, `--gateway` or `--local-proxy` at
+startup.
 
 `latchet status` prints one line with the current values, for example
-`settings router off, tun off, gateway off, local-proxy off`. A setting declared at
+`settings router off, tun off, gateway off, local-proxy off, relay on`, plus a
+`Peer relay:` line. Both `excluded_admin` and `ineligible` in JSON appear as
+`Peer relay: ineligible`. The server checks settings and network conditions.
+Sessions share spare bandwidth without a fixed cap. The daemon
+prioritizes its own traffic and counts congestion drops in `dropped_congestion`.
+A setting declared at
 start shows ` (start option)` after its value. In `status --json` they are under
 `settings`, with `declared` listing the declared ones and `error` saying why the
-last change could not be applied.
+last change could not be applied, and aggregate peer-relay counters are under
+`peer_relay`.
 
 To start with a setting instead, pass the flag:
 
@@ -112,50 +186,125 @@ To start with a setting instead, pass the flag:
 latchet up --name connector1 --state-dir /tmp/connector1 --router
 ```
 
-Use `--gateway` to serve assigned public ingress entries, or `--ephemeral` to
-keep the node key in memory.
+Use `--gateway` to serve assigned public ingress entries on a self-hosted
+network, or `--ephemeral` to keep the node key in memory.
 
 `up` runs in the foreground (run it under systemd, launchd, or a process
-manager). Non-TUN mode needs no root; `--tun` requires root (Linux and macOS
-only). Pass `--dns` with `--tun` to answer private DNS names (`--dns=resolv-conf`
-where split DNS is unavailable, `--dns-listen ADDRESS:PORT` for containers on
-the host), `--tun-userspace` for the userspace packet stack, and
+manager). Non-TUN mode needs no root; `--tun` requires root on Linux and macOS
+and an Administrator PowerShell on Windows. When TUN mode cannot start, for
+example for lack of permission or of a free address block, the node stays online
+and opens the local proxy instead; `latchet status` says why. Pass `--dns` with `--tun` to connect the
+DNS answerer to the system, so every program resolves the network's names (`--dns=resolv-conf` where split DNS is unavailable,
+`--dns-listen <address>:<port>` for containers on the host; neither on Windows),
+`--tun-userspace` for the userspace packet stack (always used on Windows), and
 `--exit-node` (Linux and macOS) to send the traffic no more specific route claims
 through an approved exit route (see
 [TUN, DNS and declarative node config](<DOCS_URL>/operator/node-networking.md) and
 [Recipe: send all of a machine's traffic through an exit node](recipe-full-tunnel-linux.md)).
 
-JSON shapes:
+Output of `latchet status --json`, trimmed to the fields explained below:
 
 ```json
-// status
-{"version":"<version>","commit":"<commit>","node":"<hex>","name":"api","ip":"100.64.0.5",
- "network":{"id":"...","suffix":"latchet.internal"},
- "control":{"state":"registered"},"control_kx":"X25519MLKEM768",
- "ready":true,"map_version":12,"peers":2,"published":1,
- "state_dir":"/var/lib/latchet","socket":"...","started_unix":1760000000,
- "router":false,"routes_waiting":["crm-db"],
- "settings":{"router":false,"tun":false,"gateway":false,"local_proxy":"127.0.0.1:7378"},
- "saved":{"expose":[{"proto":"tcp","overlay_port":8000,"local":"127.0.0.1:8080"}],
-  "forward":[{"local":"127.0.0.1:18000","node":"api","port":8000}]}}
-// peers
-{"peers":[{"key":"<hex>","name":"db","ip":"100.64.0.7","tags":["db"],
- "online":true,"path":"direct","rtt_ms":3,"kx":"X25519MLKEM768","allow_in":["tcp:8000"],
- "allow_out":["tcp:5432"],"services":[{"proto":"tcp","port":5432}]}]}
+{
+  "version": "0.2.3",
+  "node": "<node-id>",
+  "name": "api",
+  "ip6": "fd66:7ced:345f:fe6f:c4bb:5270:641a:4b75",
+  "network": {"id": "<network-id>", "suffix": "<suffix>"},
+  "control": {"state": "registered"},
+  "control_kx": "X25519MLKEM768",
+  "ready": true,
+  "peers": 2,
+  "published": 1,
+  "router": false,
+  "routes_waiting": ["crm-db"],
+  "tun": {
+    "device": "latchet0",
+    "local_block": "100.127.0.0/16",
+    "dns_address": "100.127.255.53"
+  },
+  "access": {"mode": "tun", "wanted": "tun"},
+  "settings": {
+    "router": false,
+    "relay": true,
+    "tun": true,
+    "gateway": false,
+    "local_proxy": "127.0.0.1:7378"
+  },
+  "peer_relay": {
+    "state": "standby",
+    "local_enabled": true,
+    "admin_allowed": true,
+    "active_sessions": 0,
+    "max_sessions": 64,
+    "rate_bps": 0,
+    "forwarded_bytes_in": 0,
+    "forwarded_bytes_out": 0,
+    "forwarded_packets": 0,
+    "dropped_congestion": 0
+  },
+  "saved": {
+    "expose": [{"proto": "tcp", "overlay_port": 8000, "local": "127.0.0.1:8080"}],
+    "forward": [{"local": "127.0.0.1:18000", "node": "api", "port": 8000}]
+  }
+}
 ```
 
-`control.state` is `waiting`, `connecting`, `registered`, `reconnecting`,
-`paused`, `failed` or `stopped`, and `latchet status` prints the same word.
+Output of `latchet peers --json`, one peer shown:
+
+```json
+{
+  "peers": [
+    {
+      "key": "<node-id>",
+      "name": "db",
+      "ip6": "fd66:7ced:345f:79e4:ca67:f502:90aa:a342",
+      "tun_addr": "100.127.86.240",
+      "online": true,
+      "path": "direct",
+      "rtt_ms": 3,
+      "kx": "X25519MLKEM768",
+      "services": [{"proto": "tcp", "port": 5432}]
+    }
+  ]
+}
+```
+
+`control.state` is the state of the node's connection to the control service:
+`waiting`, `connecting`, `registered`, `reconnecting`, `paused`, `failed` or
+`stopped`. `latchet status` prints the same word.
 `control_kx` and each peer's `kx` name the key exchange group of the control
 connection and of the live session with that peer: `X25519MLKEM768` is the
 post-quantum hybrid, `X25519` is the classical group a node or peer without
 the hybrid falls back to. `kx` is absent while there is no session.
-`ready` is `true` once the node is registered and holds a network map, which is
-when it can reach peers; check it instead of the state word (`status --ready`
-exits 0 under the same condition). `routes_waiting` names routes whose router has not enabled the role
-(omitted when empty). `saved` lists the ports and forwards that commands saved
-(see [Saved ports and forwards](#saved-ports-and-forwards); omitted when empty). A command against a stopped daemon fails with
-`not_running`.
+`notice` is a message for the person running the node, for example that the
+node's protocol version will stop being supported. `latchet status` prints it as
+a `notice` line. It is absent when there is nothing to say.
+
+`ready` is `true` once the node is registered and has the network's list of
+peers, which is when it can reach them. Check it instead of the state word.
+`status --ready` exits 0 under the same condition.
+
+`routes_waiting` names routes whose router has not enabled the role (omitted
+when empty). `saved` lists the ports and forwards that commands saved (see
+[Saved ports and forwards](#saved-ports-and-forwards); omitted when empty). A
+command against a stopped daemon fails with `not_running`.
+
+Nodes have no IPv4 address on the network: a node is known by its name, its
+node ID and `ip6`. `tun` is present while TUN mode runs. `tun.local_block` is the
+block of local IPv4 addresses this machine uses for peer names, `tun.dns_address`
+is the DNS answerer inside it, `tun.moves` lists the times this run moved to
+another block and why, and `tun.checks.notes` lists name resolution problems
+(each with `place`, `did`, `todo` and a `level` of `hint` or `error`). A peer's
+`tun_addr` is the address in that block that stands for it on this machine only;
+it is absent without TUN mode and not stable across machines or blocks. `access`
+says how apps reach the network: `mode` is `tun`, `local-proxy` or `none`,
+`wanted` is what was asked for, and when they differ `reason_code`
+(`no_free_block`, `no_permission` or `device_failed`), `reason` and `hint` say
+why. `access.local_proxy` is the address of the local proxy whenever it runs,
+also when it runs because TUN mode is off; status has no other proxy field, and
+`latchet local-proxy --json` gives its URLs and DNS. See
+[TUN, DNS and declarative node config](<DOCS_URL>/operator/node-networking.md#the-local-address-block).
 
 ## Publish, forward, proxy
 
@@ -169,9 +318,9 @@ latchet expose add 8000 --target 127.0.0.1:8080 --proxy-protocol --json
 ```
 
 Without a target the service is `127.0.0.1` on the same port. The target is the
-second argument or `--target`; `--target` accepts `HOST:PORT` (DNS names are resolved per new TCP connection;
+second argument or `--target`; `--target` accepts `<host>:<port>` (DNS names are resolved per new TCP connection;
 UDP requires an IP address). `--proxy-protocol` (TCP only, incompatible with
-`--udp`) sends a PROXY protocol v2 header carrying peer node name and tags; see
+`--udp`) sends a PROXY protocol v2 header carrying the peer's `ip6`, node name and tags; see
 [Recipe: pass Latchet identity to an HTTP proxy](recipe-proxy-protocol.md).
 
 On a client node:
@@ -184,9 +333,16 @@ latchet routes --json
 latchet proxy --json
 ```
 
-`--unix PATH` creates a mode-`0600` Unix stream socket (single target, no
+`--unix <path>` creates a mode-`0600` Unix stream socket (single target, no
 `--via`, not supported on Windows). Treat the URLs from `latchet proxy` as
 credentials; see [The proxy address](#the-proxy-address).
+
+When `api` names several replicas, each TCP connection picks an online,
+permitted publisher of the requested port. A failed open can try up to three
+replicas in total. UDP keeps the same replica while it remains eligible.
+Check `replicas` in `latchet status --json` for the last successful choice.
+A node name takes precedence over a service name. Only an administrator
+can bind a name on a self-hosted server.
 
 ### Saved ports and forwards
 
@@ -204,10 +360,13 @@ latchet forward                    # list the forwards of this node
 ```
 
 `del` is also `rm` or `remove`, and the lists are also `latchet expose ls` (or
-`list`) and `latchet forward ls`.
+`list`) and `latchet forward ls`. To change the target of an existing published
+port or local forward, delete it first and add the new one (for example
+`latchet expose del 8000 && latchet expose add 8000 --target 127.0.0.1:9000`, or
+`latchet forward del 18000 && latchet forward add 18000 api:8080`).
 
 A node started with `--ephemeral` saves nothing: its ports and forwards last
-until the daemon stops. `latchet down --logout` deletes them with the rest of
+until the daemon stops. `latchet logout` deletes them with the rest of
 the node's state. With `--state-secret` only the files of the Secret survive a
 restart, so declare ports there instead.
 
@@ -220,8 +379,8 @@ an error that names it and does not pick one. Remove the entry from the
 declaration, or start without it and run `expose del` or `forward del`.
 
 `latchet status` prints one `saved` line for each saved entry, and `status --json`
-has the same entries under `saved`. A saved forward whose peer is not in the
-network map yet is retried until it starts; a saved port or forward that cannot
+has the same entries under `saved`. A saved forward whose peer is not visible
+yet is retried until it starts; a saved port or forward that cannot
 start for another reason is logged and kept.
 
 ### Several ports at once
@@ -229,10 +388,10 @@ start for another reason is logged and kept.
 `expose add` and `forward add` accept comma-separated ports and ascending ranges (up to
 64 ports, TCP or UDP per command, all-or-nothing):
 
-- `latchet expose add PORTS [--udp]` (`--target HOST` without port; no `--as`)
-- `latchet forward add PORTS NODE [--udp]`
-- `latchet forward add PORTS NODE:PORTS [--udp]` (equal lengths; no `--unix`/`--via`)
-- `latchet expose del PORTS [--udp]` and `latchet forward del PORTS [--udp]`
+- `latchet expose add <ports> [--udp]` (`--target <host>` without port; no `--as`)
+- `latchet forward add <ports> <node> [--udp]`
+- `latchet forward add <ports> <node>:<ports> [--udp]` (equal lengths; no `--unix`/`--via`)
+- `latchet expose del <ports> [--udp]` and `latchet forward del <ports> [--udp]`
 
 ```sh
 # on gamepc
@@ -243,19 +402,57 @@ latchet forward add 47984,47989,48010 gamepc --json
 latchet forward add 47998-48000 gamepc --udp --json
 ```
 
+`expose add --json` and `forward add --json` print the entry they started:
+
 ```json
-{"proto":"tcp","overlay_port":8000,"local":"127.0.0.1:8080"}   // expose
-{"proto":"tcp","overlay_port":8000,"local":"127.0.0.1:8080",
- "proxy_protocol":true}                                       // expose --proxy-protocol
-{"local":"127.0.0.1:15432","node":"db","port":5432}            // forward
-{"local":"/tmp/db.sock","node":"db","port":5432,"unix":true}   // forward --unix
-{"local":"127.0.0.1:15432","node":"connector1","port":5432,
- "via":"connector1","target":"10.20.0.5"}                     // forward --via
-{"routes":[{"name":"crm-db","via":"connector1",
-  "targets":["10.20.0.5","10.20.0.0/24","*.corp.internal"],
-  "ports":["tcp:5432"],"router_enabled":true}]}              // routes --json
-{"http_url":"http://127.0.0.1:41001/<token>","socks5_url":"socks5://127.0.0.1:41001/<token>","port":41001}
+{"proto": "tcp", "overlay_port": 8000, "local": "127.0.0.1:8080"}
 ```
+
+```json
+{"local": "127.0.0.1:15432", "node": "db", "port": 5432}
+```
+
+`expose add --proxy-protocol` adds `"proxy_protocol": true`. `forward add --unix`
+adds `"unix": true` and puts the socket path in `local`. `forward add --via`
+adds `"via"` and `"target"`:
+
+```json
+{
+  "local": "127.0.0.1:15432",
+  "node": "connector1",
+  "port": 5432,
+  "via": "connector1",
+  "target": "10.20.0.5"
+}
+```
+
+`latchet routes --json`:
+
+```json
+{
+  "routes": [
+    {
+      "name": "crm-db",
+      "via": "connector1",
+      "targets": ["10.20.0.5", "10.20.0.0/24", "*.corp.internal"],
+      "ports": ["tcp:5432"],
+      "router_enabled": true
+    }
+  ]
+}
+```
+
+`latchet proxy --json`:
+
+```json
+{
+  "http_url": "http://<token>:<token>@127.0.0.1:41001",
+  "socks5_url": "socks5h://<token>:<token>@127.0.0.1:41001",
+  "port": 41001
+}
+```
+
+Use the returned URL directly so the client sends the credentials and uses the correct DNS mode.
 
 ### The proxy address
 
@@ -275,7 +472,7 @@ a proxy app, keep working because the address does not change:
   error that names the port. The address is never moved to another port without
   you knowing; stop the program that holds the port, or delete `proxy.json` to
   get a new address.
-- `down --logout` deletes the file. A node started with `--ephemeral` saves
+- `latchet logout` deletes the file. A node started with `--ephemeral` saves
   nothing: its proxy gets a new address every start.
 
 This is not the `--local-proxy` proxy below. `latchet proxy` needs the token and
@@ -285,14 +482,18 @@ else directly, so it can stay on for all traffic.
 
 ## Local proxy for browsers and proxy apps
 
-`latchet set local-proxy on|off|ADDRESS:PORT`, or `latchet up --local-proxy[=ADDRESS:PORT]` (`LATCHET_LOCAL_PROXY`, default
+`latchet set local-proxy on|off|<address>:<port>` (shorthand: `latchet local-proxy on|off|<address>:<port>`), or `latchet up --local-proxy[=<address>:<port>]` (`LATCHET_LOCAL_PROXY`, default
 `127.0.0.1:7378`, loopback addresses only) serves HTTP and SOCKS5 on one port
 with no password, plus DNS over UDP on the same address. Private DNS names and
 networks go through Latchet; every other destination is connected directly from
 this machine, so the setting can stay on for all traffic. The same port serves a
 proxy auto-configuration script and name lists for Clash, Mihomo, sing-box and
-Surge. Every program on the machine can use it, as with `--tun`. Latchet never
-changes the system's proxy setting.
+Surge. Every program on the machine can use it, as with `--tun`. In user mode
+(non-root, non-ephemeral), when no other system proxy is active, Latchet points
+the automatic proxy setting (PAC) at it (per-user on Windows and Linux
+GNOME/KDE; machine-wide on macOS) and restores the previous setting on stop; an
+existing system proxy is left unchanged. System services, root runs, and
+`--ephemeral` nodes do not change system proxy settings.
 
 `latchet local-proxy --env` prints `HTTP_PROXY`, `HTTPS_PROXY`,
 `ALL_PROXY=socks5h://...`, `NO_PROXY=localhost,127.0.0.1` and the lower case
@@ -305,24 +506,70 @@ latchet local-proxy --json
 ```
 
 ```json
-{"enabled":true,"address":"127.0.0.1:7378",
- "http_url":"http://127.0.0.1:7378","socks5_url":"socks5h://127.0.0.1:7378",
- "endpoints":{"pac":"http://127.0.0.1:7378/latchet/proxy.pac",
-  "rules_clash":"http://127.0.0.1:7378/latchet/rules/clash.yaml",
-  "rules_sing_box":"...","rules_surge":"...","rules_domains":"...",
-  "providers_clash":"...","providers_surge":"...",
-  "dns_clash":"...","dns_sing_box":"...","dns_surge":"..."},
- "dns":{"address":"127.0.0.1:7378","answers":"placeholder","placeholder":"100.127.255.254"},
- "detected":{"system_proxy":{"set":false,"source":"macos","settings":[]},
-  "system_proxy_is_latchet":false,
-  "default_route":{"interface":"en0","other_tun":false},
-  "proxy_apps":[{"app":"mihomo","config":"/home/me/.config/mihomo/config.yaml"}]}}
+{
+  "enabled": true,
+  "address": "127.0.0.1:7378",
+  "http_url": "http://127.0.0.1:7378",
+  "socks5_url": "socks5h://127.0.0.1:7378",
+  "endpoints": {
+    "pac": "http://127.0.0.1:7378/latchet/proxy.pac",
+    "rules_clash": "http://127.0.0.1:7378/latchet/rules/clash.yaml"
+  },
+  "dns": {"address": "127.0.0.1:7378", "answers": "placeholder"},
+  "system_proxy": {"state": "applied", "backend": "macos"},
+  "detected": {
+    "system_proxy_is_latchet": true,
+    "default_route": {"interface": "en0", "other_tun": false},
+    "proxy_apps": [{"app": "mihomo", "config": "/home/me/.config/mihomo/config.yaml"}]
+  }
+}
 ```
 
-`enabled` is `false` (with a `hint`) when the daemon runs without the option.
+`endpoints` also lists the name lists for sing-box and Surge and the DNS
+settings for Clash, sing-box and Surge. `enabled` is `false` (with a `hint`) when the daemon runs without the option.
 `dns.answers` is `mapped` when TUN mode with `--dns` serves the answer. `detected`
 only reads the machine. To connect a browser or a proxy app, see
 [Use private DNS in the user's browser or proxy app](browser-access.md).
+
+## Request access
+
+Submit a node-side access request for an administrator to review, or check the
+status of requests this node already sent:
+
+```sh
+latchet request db:5432 --reason "Read-only migration check" --json
+latchet request api.internal:443 --reason "Call billing API" --json
+latchet request syslog:514 --udp --reason "Ship audit logs" --json
+latchet request --list --json
+latchet request --id <request-id> --json
+```
+
+A request never changes the active policy on its own. When an administrator
+approves a request, the server creates a policy proposal that still goes through
+human review and approval. When an administrator denies a request, the node
+receives an `access_request` event and `latchet request --list --json` reports
+`status: "denied"` along with any administrator `note`.
+
+`latchet request db:5432 --reason "Read-only migration check" --json`:
+
+```json
+{
+  "id": "ar_01j9x7k2m4p8q3r6s5t1v0w2yz",
+  "target": "db",
+  "proto": "tcp",
+  "port": 5432,
+  "reason": "Read-only migration check",
+  "status": "pending",
+  "deduplicated": false,
+  "created_at": 1760000000,
+  "expires_at": 1760604800
+}
+```
+
+`latchet request --list --json` returns `{"requests": [...]}` with each entry's
+`id`, `target`, `proto`, `port`, `reason`, `status` (`pending`, `approved`,
+`denied`, or `expired`), optional `note`, `created_at`, `expires_at`, and
+optional `decided_at`.
 
 ## Observe
 
@@ -337,25 +584,114 @@ latchet doctor --report
 latchet doctor --report /tmp/latchet-diag.json
 ```
 
+`latchet ping db --json`:
+
 ```json
-// ping
-{"node":"<hex>","name":"db","path":"relay:r1","rtt_ms":21,"elapsed_ms":34}
-// events
-{"events":[{"seq":7,"ts":1760000000,"kind":"connection","node":"<hex>",
- "name":"db","proto":"tcp","port":8000,"result":"allowed"}]}
+{"node": "<node-id>", "name": "db", "path": "relay:r1", "rtt_ms": 21, "elapsed_ms": 34}
 ```
+
+`latchet events --json`:
+
+```json
+{
+  "events": [
+    {
+      "seq": 7,
+      "ts": 1760000000,
+      "kind": "connection",
+      "node": "<node-id>",
+      "name": "db",
+      "proto": "tcp",
+      "port": 8000,
+      "result": "allowed"
+    }
+  ],
+  "last_seq": 7
+}
+```
+
+Additional commands: `latchet admin stats --json` reads local daemon UDP drop
+counters; `latchet cross-org keygen` and `latchet cross-org sign` manage offline
+cross-organization authorization signatures (see
+[Recipe: cross-organization access through a connector](recipe-cross-org.md));
+`latchet audit verify` verifies an exported self-hosted approval log offline
+(see [Verify an approval log](<DOCS_URL>/audit.md)).
 
 ## Doctor
 
-`doctor` runs `token`, `control`, `relay`, `path`, `policy`, `services`, and
-optional `connect:NODE:PORT` checks, and, when the local proxy is on,
-`local-proxy` and `proxy-app` (exit status 1 on failure):
+`doctor` runs `token`, `control`, `proxy`, `relay`, `path`, `policy`,
+`services`, and optional `connect:<node>:<port>` checks, plus `routes`/`router`,
+`tun-*`, and `local-proxy`/`proxy-app` checks when those features are active
+(exit status 1 on failure; see [The checks](<DOCS_URL>/troubleshooting.md#the-checks-latchet-doctor---json-runs)):
 
 ```json
-{"ok": true, "mode": "daemon",
- "checks": [{"name": "token", "verdict": "ok", "message": "...", "hint": ""},
-            {"name": "control", "verdict": "ok", "message": "...", "hint": ""}]}
+{
+  "ok": true,
+  "mode": "daemon",
+  "checks": [
+    {"name": "token", "verdict": "ok", "message": "...", "hint": ""},
+    {"name": "control", "verdict": "ok", "message": "...", "hint": ""}
+  ]
+}
 ```
 
-Pass `--report [PATH]` to write a redacted diagnostic JSON file (default
-`latchet-doctor-report.json`, capped at 256 KiB; never sent over the network).
+`--connect <node>:<port>` tests reaching another peer across the network (not this node itself; run `latchet services` to verify a local port). It automatically probes UDP when the peer publishes only UDP on that port; pass `udp:<node>:<port>` or `tcp:<node>:<port>` to force a transport protocol.
+
+Pass `--report [<path>]` to write a redacted diagnostic JSON file (default
+`latchet-doctor-report.json`, mode `0600` owner-only, capped at 256 KiB; never sent over the network).
+
+## Uninstall
+
+`latchet uninstall` removes a Latchet installation on Linux, macOS, or Windows:
+
+```sh
+sudo latchet uninstall                              # system install (keeps state directory)
+latchet uninstall                                   # auto-detects per-user or system install
+latchet uninstall --user --purge --yes --json       # non-interactive purge with JSON output
+```
+
+Options:
+
+* `--user` / `--system`: pick the per-user or system-wide installation explicitly
+  instead of auto-detecting.
+* `--purge`: log out of the network and also delete the state directory and
+  installer configuration (such as `/etc/latchet`). Without `--purge`, the state
+  directory (node identity and settings) is kept and its path is printed.
+* `--yes` (`-y`): skip the interactive confirmation prompt (required with
+  `--json` and in non-interactive shells).
+* `--state-dir <dir>`: override the state directory (validated against system,
+  home, and non-Latchet directories).
+
+It stops and removes the background service (systemd unit, launchd plist, or
+Windows scheduled task), disconnects the node, restores any system proxy setting
+Latchet changed, cleans up TUN DNS and routing leftovers, and deletes the
+`latchet` binary. Symbolic links and files not installed by Latchet are left
+untouched and listed under `skipped`. When a system-wide uninstall lacks root or
+administrator privileges, it exits with `permission_denied` and prints how to
+run with `sudo` or an Administrator PowerShell without escalating privileges
+itself.
+
+Output of `latchet uninstall --yes --json`:
+
+```json
+{
+  "scope": "user",
+  "purge": false,
+  "uninstalled": true,
+  "nothing_to_do": false,
+  "daemon_stopped": true,
+  "logged_out": false,
+  "service_removed": true,
+  "system_proxy": "restored",
+  "tun_cleaned": false,
+  "binary_removed": true,
+  "binary_deferred": false,
+  "state_dir": "/home/me/.latchet",
+  "state_dir_kept": true,
+  "state_dir_removed": false,
+  "config_dir_removed": false,
+  "removed": ["/home/me/.config/systemd/user/latchet.service", "/home/me/.local/bin/latchet"],
+  "skipped": [],
+  "warnings": []
+}
+```

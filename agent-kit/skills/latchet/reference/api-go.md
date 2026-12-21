@@ -1,11 +1,7 @@
 # Go SDK quick reference
 
 Module: `latchet.dev/latchet` (Apache-2.0), Go 1.21 or newer, cgo enabled.
-Install per [Installing an SDK](install-sdk.md).
-
-<!-- sdk-footprint:go -->
-Measured footprint on Linux amd64 (`v0.1.0`): **6.6 MiB** binary increment by default (**6.0 MiB** with `go build -ldflags="-s -w"`; 7.4 MiB / 4.9 MiB stripped on macOS arm64) and **7.7 MiB** idle memory increment ([size and memory table](<DOCS_URL>/resource-usage.md)).
-<!-- /sdk-footprint:go -->
+Install per [Installing an SDK](install-sdk.md) with `go get latchet.dev/latchet@v0.2.3`.
 
 ## Join
 
@@ -32,12 +28,20 @@ defer node.Close()
 | `StateDir` | the directory that keeps `node.key` across runs |
 | `Name` | requested on the first registration |
 | `Ephemeral` | keep the key in memory and write nothing to disk |
-| `Gateway` | serve the public ingress entries the network assigns to a gateway node |
+| `Gateway` | serve the public ingress entries a self-hosted network assigns to a gateway node |
 | `Timeout` | default deadline for control calls |
 | `ShutdownTimeout` | how long `Close` waits for peers to acknowledge in-flight data (default 2 s) |
 
 Set exactly one of `StateDir` or `Ephemeral` (`invalid_argument` otherwise).
 Never commit the state directory.
+
+`Name` is a requested name on the first registration. In an unlocked network, if
+another node already holds that name, the control plane assigns a numbered
+suffix (such as `api-2`) instead of failing; call `node.Name()` to read the
+assigned name. In a locked network, a collision fails with `name_taken`. An SDK
+node runs inside your Go process without a CLI daemon socket, so inspect and
+stop it with `node.Status()`, `node.Peers()`, and `node.Close()` instead of the
+CLI.
 
 ## Publish and serve
 
@@ -54,7 +58,7 @@ http.Serve(listener, handler)        // ordinary net/http
 ```go
 conn, err := listener.Accept()
 if peer, ok := conn.(*latchet.Conn); ok {
-	log.Printf("caller %s (%s)", peer.Peer().Name, peer.Peer().IP)
+	log.Printf("caller %s (%s)", peer.Peer().Name, peer.Peer().IP6)
 }
 ```
 
@@ -80,7 +84,9 @@ url, err := node.Proxy()                            // HTTP CONNECT URL only
 ```
 
 Call `conn.WaitClosed()` after `CloseWrite()` to wait until the peer's
-transport acknowledges all written bytes:
+transport acknowledges all bytes you wrote. `WaitClosed()` covers only the write
+direction; read from `conn` until `io.EOF` before closing the connection or
+calling `node.Close()` if you expect a reply:
 
 ```go
 conn, err := node.Dial(ctx, "db", 5432)
@@ -89,6 +95,7 @@ defer conn.Close()
 if _, err := conn.Write(request); err != nil { return err }
 if err := conn.CloseWrite(); err != nil { return err }
 if err := conn.WaitClosed(); err != nil { return err }
+reply, err := io.ReadAll(conn)
 ```
 
 `Node.Close()` stops accepting new streams and waits up to
@@ -140,7 +147,7 @@ Pass the minted token to the child through its environment; never log or commit 
 ## Observe
 
 ```go
-status, err := node.Status()   // state, node id, name, ip, peers, map version
+status, err := node.Status()   // state, node id, name, ip6, peers, map version
 peers, err := node.Peers()
 name, err := node.Name()
 peer, err := node.Whois(localAddress)   // caller behind an exposed connection
@@ -168,4 +175,11 @@ if errors.As(err, &e) && e.CodeIs("policy_denied") {
 
 ## Platforms
 
-Linux (`amd64`, `arm64` and `riscv64`) and macOS are supported. Windows is not supported.
+Linux (`amd64`, `arm64` and `riscv64`) and macOS (`amd64` and `arm64`) are supported;
+the `v0.2.3` module carries the prebuilt library for each. Windows is not supported.
+
+## Size and memory
+
+<!-- sdk-footprint:go -->
+Measured footprint on Linux amd64 (`v0.2.0`): **6.8 MiB** binary increment by default (**6.2 MiB** with `go build -ldflags="-s -w"`; 8.1 MiB / 5.6 MiB stripped on macOS arm64) and **6.3 MiB** idle memory increment ([size and memory table](<DOCS_URL>/resource-usage.md)).
+<!-- /sdk-footprint:go -->

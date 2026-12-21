@@ -71,7 +71,7 @@ RULES = {
     ),
     "staging URL or marker": re.compile(r"(?i)\bst[a]ging[.]"),
     "retired organization": re.compile(r"(?i)s[u]zuka[a](?:[-]a)?"),
-    "development version": re.compile(r"0[.]4[.]0[-]d[e]v"),
+    "development version": re.compile(r"0[.]\d+[.]\d+[-]d[e]v"),
 }
 LICENSE_FILES = {"LICENSE-APACHE", "LICENSE-AGPL", "NOTICE"}
 # Vendored upstream source and its patches are third-party text: only the rules
@@ -123,8 +123,8 @@ LANG_SWITCHER_RE = re.compile(r'<div class="langs">.*?</div>')
 SOURCE_SHA_RE = re.compile(r"<!--\s*source-sha256:\s*([0-9a-f]{64})\s*-->")
 LATCHET_SUBCOMMANDS = {
     "up", "login", "status", "peers", "services", "expose", "forward", "routes", "set",
-    "proxy", "local-proxy", "ping", "down", "admin", "events", "doctor", "audit", "cross-org",
-    "help", "--version", "-V", "--help", "-h",
+    "proxy", "local-proxy", "ping", "down", "logout", "uninstall", "admin", "events", "doctor", "audit", "cross-org",
+    "version", "help", "--version", "-V", "--help", "-h",
 }
 LATCHET_SERVER_SUBCOMMANDS = {
     "init", "run", "restore", "admin", "help", "--version", "-V", "--help", "-h",
@@ -154,7 +154,17 @@ EXCEPTIONS = {
                                    ("scripts/lint-public.py", "\"QUESTIONS.md"),
                                    ("scripts/lint-public.py", "\"HANDOFF.md")},
     "process or owner cost": {("scripts/lint-public.py", "billing multiplier")},
-    "project plan ID": {("scripts/lint-public.py", "U00020000")},
+    "project plan ID": {("scripts/lint-public.py", "U00020000"),
+                        # The X server's socket path in the browser opener.
+                        ("crates/latchet-cli/src/sys/browser.rs", "X" "11"),
+                        ("crates/latchet-cli/src/sys/browser.rs", "X" "0"),
+                        ("native/crates/latchet-cli/src/sys/browser.rs", "X" "11"),
+                        ("native/crates/latchet-cli/src/sys/browser.rs", "X" "0")},
+    # macOS Directory Service record path in user_home_of and its test.
+    "internal infrastructure": {
+        ("scripts/get.sh", "/User" "s/"),
+        ("scripts/test-get-sh.sh", "/User" "s/"),
+    },
 }
 
 
@@ -725,6 +735,32 @@ def link_errors(root, files, generated=("Makefile",)):
                     yield f"{name}:{n}: missing heading {url}"
 
 
+# Prebuilt Go libraries are the only binary files a repository may track (in the
+# commit a release tag of latchet-go points at). They are checked against
+# lib/SHA256SUMS instead of being read as text.
+PREBUILT = re.compile(r"lib/[a-z0-9]+_[a-z0-9]+/liblatchet_ffi\.a")
+
+
+def prebuilt_errors(root, names):
+    listed = {}
+    sums = root / "lib" / "SHA256SUMS"
+    if "lib/SHA256SUMS" in names and sums.is_file():
+        for line in sums.read_text().splitlines():
+            digest, _, name = line.partition("  ")
+            listed[name] = digest
+    for name in sorted(names):
+        if not PREBUILT.fullmatch(name):
+            continue
+        if name not in listed:
+            yield f"{name}: not listed in lib/SHA256SUMS"
+        elif hashlib.sha256((root / name).read_bytes()).hexdigest() != listed[name]:
+            yield f"{name}: does not match lib/SHA256SUMS"
+    for name in sorted(set(listed) - set(names)):
+        yield f"lib/SHA256SUMS: {name} is listed but not tracked"
+    if listed and "lib/SOURCE" not in names:
+        yield "lib/SOURCE: missing next to lib/SHA256SUMS"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--static", action="store_true", help="used by the shell wrapper to skip external tools")
@@ -732,7 +768,9 @@ def main():
     root = Path.cwd()
     try:
         public = tracked(root)
-        errors = list(content_errors(root, public)) + site_errors(root)
+        text = {name: mode for name, mode in public.items() if not PREBUILT.fullmatch(name)}
+        errors = list(content_errors(root, text)) + site_errors(root)
+        errors += list(prebuilt_errors(root, set(public)))
         errors += list(link_errors(root, {name: name for name in public}, generated=()))
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(error, file=sys.stderr)

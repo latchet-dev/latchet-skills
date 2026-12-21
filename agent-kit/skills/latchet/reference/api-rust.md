@@ -1,32 +1,6 @@
 # Rust SDK quick reference
 
-Crate: `latchet` (Apache-2.0). Install per [Installing an SDK](install-sdk.md).
-
-<!-- sdk-footprint:rust -->
-Measured footprint on Linux x86_64 (`v0.1.0`): **6.4 MiB** binary size increment by default (**3.6 MiB** after adding the settings below to `Cargo.toml`) and **6.7 MiB** idle memory increment ([size and memory table](<DOCS_URL>/resource-usage.md)).
-
-Cargo does not inherit `[profile.release]` from dependencies. Adding this block to your application's `Cargo.toml` brings the Linux x86_64 increment down to **3.6 MiB**:
-
-```toml
-[profile.release]
-opt-level = "s"
-lto = "fat"
-codegen-units = 1
-strip = true
-
-[profile.release.package.ring]
-opt-level = 3
-
-[profile.release.package.quinn-proto]
-opt-level = 3
-
-[profile.release.package.quinn]
-opt-level = 3
-
-[profile.release.package.quinn-udp]
-opt-level = 3
-```
-<!-- /sdk-footprint:rust -->
+Crate: `latchet` (Apache-2.0), Rust 1.89 or newer. Install per [Installing an SDK](install-sdk.md).
 
 ## Join
 
@@ -42,13 +16,21 @@ let node = latchet::Node::builder()
 Pass either `.state_dir(...)` or `.ephemeral()` (`invalid_argument` otherwise).
 Never commit a state directory (`node.key`, mode `0600`).
 
-A node that joined with a join key carrying the `gateway` tag can serve public ingress with
-`.gateway(true)`.
+`.name(...)` is a requested name on the first registration. In an unlocked
+network, if another node already holds that name, the control plane assigns a
+numbered suffix (such as `api-2`), logs a `tracing` warning, and returns the
+assigned name from `node.name()`. In a locked network, a collision fails with
+`name_taken`. An SDK node runs in-process without a CLI daemon socket, so
+inspect and stop it through `node.status()`, `node.peers()`, and
+`node.shutdown()` rather than the CLI.
+
+A node that joined a self-hosted network with a join key carrying the `gateway`
+tag can serve public ingress with `.gateway(true)`.
 
 ## Serve and connect
 
 ```rust
-// Publish an overlay port and accept streams in the process.
+// Publish a port and accept streams in the process.
 let mut listener = node.listen(8000).await?;
 let (mut stream, peer) = listener.accept().await?; // TcpStream: AsyncRead+AsyncWrite
 println!("{}", peer.name);
@@ -58,13 +40,15 @@ let exposed = node.expose(8000, "127.0.0.1:8080").await?;
 exposed.port();  // 8000
 exposed.local(); // 127.0.0.1:8080
 
-// Reach a published port: name, name.suffix, NodeId or Latchet IP.
+// Reach a published port: name, name.suffix, NodeId or `ip6`.
 let mut db = node.dial("db", 5432).await?;
 ```
 
 Dropping an `ExposeHandle` or `TcpListener` unpublishes the port. Await
 `stream.wait_closed()` after `AsyncWrite::shutdown` to confirm the peer's
-transport acknowledged all written bytes.
+transport acknowledged all bytes you wrote. `wait_closed()` covers only the
+write direction; read the stream to EOF to receive the peer's reply before
+calling `node.shutdown()`.
 
 ## Shut down
 
@@ -86,8 +70,8 @@ forward.local_addr();
 
 // A loopback HTTP CONNECT + SOCKS5 proxy for clients that only speak proxies.
 let proxy = node.proxy().await?;
-println!("{}", proxy.http_url());    // HTTP CONNECT, use for https://
-println!("{}", proxy.socks5_url());  // SOCKS5, use for plain http://
+let http_url = proxy.http_url();     // HTTP CONNECT, use for https://
+let socks5_url = proxy.socks5_url(); // SOCKS5, use for plain http://
 ```
 
 Treat the proxy URL as a credential and do not log it.
@@ -109,8 +93,8 @@ Payloads above `latchet::MAX_UDP_PAYLOAD` (65,507 bytes) fail with
 node.node_id();               // NodeId
 node.name();                  // Option<String>
 node.network();               // Option<NetworkInfo>
-node.peers();                 // Vec<PeerInfo> { key, name, tags, ip }
-node.status();                // Status { state, node_id, name, ip, network, map_version, peers }
+node.peers();                 // Vec<PeerInfo> { key, name, tags, ip6 }
+node.status();                // Status { state, node_id, name, ip6, network, map_version, peers }
 node.whois(source_addr)?;     // peer behind a local address of an exposed stream
 latchet::version();           // product version string
 latchet::commit();            // short build commit
@@ -166,3 +150,31 @@ commit it.
 Every failure is `latchet::Error` with `code: ErrorCode`, `message: String`,
 and `hint: String`. Match on `code` (`code.as_str()`); see
 [Handling errors](error-codes.md) and [Guardrails](guardrails.md).
+
+## Size and memory
+
+<!-- sdk-footprint:rust -->
+Measured footprint on Linux x86_64 (`v0.2.0`): **6.7 MiB** binary size increment by default (**3.7 MiB** after adding the settings below to `Cargo.toml`) and **6.7 MiB** idle memory increment ([size and memory table](<DOCS_URL>/resource-usage.md)).
+
+Cargo does not inherit `[profile.release]` from dependencies. Adding this block to your application's `Cargo.toml` brings the Linux x86_64 increment down to **3.7 MiB**:
+
+```toml
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = true
+
+[profile.release.package.ring]
+opt-level = 3
+
+[profile.release.package.quinn-proto]
+opt-level = 3
+
+[profile.release.package.quinn]
+opt-level = 3
+
+[profile.release.package.quinn-udp]
+opt-level = 3
+```
+<!-- /sdk-footprint:rust -->

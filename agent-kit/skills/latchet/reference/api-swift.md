@@ -3,10 +3,6 @@
 Package: `Latchet` (Apache-2.0), a Swift Package for iOS 15+, macOS 12+, and
 Linux x86_64 (Swift 5.9+). Install per [Installing an SDK](install-sdk.md).
 
-<!-- sdk-footprint:swift -->
-Measured footprint (`v0.1.0`): **3.4 MiB** static app increment on `ios-arm64` (3.9 MiB on `macos-arm64`, 4.6 MiB on Linux x86_64) and **1.2 MiB** idle `phys_footprint` increment in iOS simulator (6.9 MiB `VmRSS` on Linux; [size and memory table](<DOCS_URL>/resource-usage.md)).
-<!-- /sdk-footprint:swift -->
-
 Network calls are `async`; connections use `DispatchIO` (`AsyncSequence` reads,
 `async` writes). Timeouts are in seconds (`TimeInterval`).
 
@@ -15,16 +11,23 @@ Network calls are `async`; connections use `DispatchIO` (`AsyncSequence` reads,
 ```swift
 let node = try await Latchet.up(
     joinKey: joinKey,                    // or nil to read LATCHET_JOIN
-    stateDirectory: nil,                 // nil: Application Support/Latchet (or XDG on Linux)
+    stateDirectory: stateDirectory,      // keeps the key and identity across runs
     name: "phone-app",                   // requested on the first registration
     timeout: 30                          // default deadline for control calls
 )
 ```
 
-`stateDirectory` defaults to `Latchet.defaultStateDirectory()` when omitted.
-Pass `ephemeral: true` to keep the key in memory (cannot be combined with
-`stateDirectory`). Keep the join key out of source control and logs. Call
+A node has to be told where its key lives: pass `stateDirectory`, or pass
+`ephemeral: true` to keep the key in memory. Neither, or both, fails with
+`invalid_argument`. Keep the join key out of source control and logs. Call
 `await node.shutdown()` when stopping.
+
+`name` is a requested name on the first registration. In an unlocked network, if
+another node already holds that name, the control plane assigns a numbered
+suffix (such as `phone-app-2`) instead of failing; call `try await node.name()`
+(or `try await node.status().name`) to read the assigned name. In a locked
+network, a collision fails with `name_taken`. An SDK node runs inside your app
+process without a CLI daemon socket.
 
 ## Publish and serve
 
@@ -58,7 +61,9 @@ let proxy = try await node.proxy()                    // HTTP CONNECT and SOCKS5
 ```
 
 Only one read may wait on a socket at a time; close the socket to interrupt a
-read in flight.
+read in flight. `waitClosed` confirms only that the peer's transport
+acknowledged every byte you wrote; read to EOF (`readToEnd()` or `chunks`) for
+the peer's reply.
 
 ### URLSession and other HTTP clients
 
@@ -108,7 +113,8 @@ Pass the minted token to the child through its environment; never log or commit 
 ## Observe
 
 ```swift
-let status = try await node.status()   // state, node id, name, ip, peers with path and rtt
+let name = try await node.name()       // assigned node name (may carry a -2 suffix on collision)
+let status = try await node.status()   // state, node id, name, ip6, peers with path and rtt
 try await node.peers()
 try await node.whois("127.0.0.1:51234")   // the member behind a connection an exposed service saw
 Latchet.version
@@ -159,3 +165,9 @@ Every failure is a `LatchetError` with `code`, `detail`, and `hint`
 
 iOS 15+, macOS 12+ (via `Latchet.xcframework`), and Linux x86_64 are supported.
 Windows and watchOS are not supported.
+
+## Size and memory
+
+<!-- sdk-footprint:swift -->
+Measured footprint (`v0.2.0`): **3.7 MiB** static app increment on `ios-arm64` (4.2 MiB on `macos-arm64`, 4.8 MiB on Linux x86_64) and **0.3 MiB** idle `phys_footprint` increment in iOS simulator (7.0 MiB `VmRSS` on Linux; [size and memory table](<DOCS_URL>/resource-usage.md)).
+<!-- /sdk-footprint:swift -->

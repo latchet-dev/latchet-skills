@@ -1,10 +1,9 @@
 # Recipe: a customer-side connector
 
-A product running on the vendor side often has to reach a service inside a
-customer's network: a database, an internal API, a message queue. The service
-cannot be changed, cannot install an agent, and the customer does not want to
-open a public port. A **connector** node runs inside the customer network, joins
-the Latchet network, and serves routes to those services; the vendor application
+A vendor's product can reach a service inside a customer's network, such as a
+database or an internal API, without changing the service or opening a public
+port. A **connector** node runs inside the customer network, joins the Latchet
+network, and forwards routed requests to those services. The vendor application
 reaches them through the connector.
 
 ```text
@@ -29,8 +28,8 @@ customer network 10.20.0.0/24
 | vendor code (`dial_via`) | vendor application | you |
 
 The connector needs no special tag on its join key. It has to switch its router
-role on, and the customer's approved route has to name it: either one alone opens
-nothing, and a connector whose role is off refuses every routed request.
+role on, and an approved route has to name it. One alone opens nothing, and a
+connector whose role is off refuses every routed request.
 
 ## Deploy the connector
 
@@ -40,17 +39,17 @@ export LATCHET_JOIN="$(cat /run/secrets/latchet-join)"
 exec latchet up --router --name connector1 --state-dir /var/lib/latchet/connector1
 ```
 
-- The join key comes from the customer's administrator. Keep it in the
-  environment or a secret store; never in the image, a compose file or a
-  committed `.env`.
-- Give the process a state directory outside the repository so its name and key
-  survive a restart.
-- The connector needs outbound access to the control plane and the relay, and
-  ordinary access to the customer services it routes to. It opens no inbound
+- The customer's administrator creates the join key under **Join keys** in the
+  panel (https://app.latchet.dev). Keep it in the environment or a secret
+  store, never in the image, a compose file or a committed `.env`.
+- Give the process a state directory outside the repository, so its name and
+  key survive a restart.
+- The connector needs outbound access to the hosted service and the relay, and
+  normal access to the customer services it routes to. It opens no inbound
   port.
-- If you use Docker Compose, keep the same daemon arguments, mount a durable
-  state directory and inject the join key from a secret file at startup. Do not
-  publish container ports.
+- With Docker Compose, use the same daemon arguments, mount a durable state
+  directory and inject the join key from a secret file. Do not publish
+  container ports.
 
 ## Draft the route
 
@@ -81,8 +80,10 @@ Explain each part to the human before they propose it:
 - **src**: the vendor nodes or tags, not `*`. A tag is for "every node of this
   kind", which is a decision the customer makes.
 
-A new route is always a widening change: show the human the output of `policy
-check` and wait for approval.
+A new route always widens access. Ask the customer’s administrator to submit the full policy document as a proposal
+in the panel (**Access**) or through `POST /api/v1/orgs/<org>/networks/<network>/proposals`,
+review the widening report and select
+**Approve and apply**.
 
 Never add an exit route (`0.0.0.0/0`) as part of this: that would let the vendor
 side reach the whole internet through the customer's connector, which is a
@@ -114,22 +115,22 @@ latchet routes --json                                  # what this vendor node m
 latchet forward add 15432 --via connector1 10.20.0.5:5432  # for a client that cannot import the SDK
 ```
 
-A host name target is resolved once by the connector, and targets not covered
-by a route are refused locally.
+The connector resolves a host name target itself. Targets that no route covers
+are refused on the vendor node.
 
 ## What the connector refuses
 
 - Sources outside `src`, ports outside `ports`, and addresses or host names
   outside `targets`.
 - Loopback, link-local (including `169.254.169.254`), multicast, unspecified,
-  and Latchet IPs unless explicitly named in a route.
+  and shared-address (`100.64.0.0/10`) ranges unless explicitly named in a route.
 - Private ranges under an exit route unless named in another route.
 
 ## Verify
 
 ```sh
 latchet routes --json                    # the route and its router
-latchet doctor --json                    # token, control plane, relay, path
+latchet doctor --json                    # sign-in, service, relay, path
 latchet events --json --count 50         # inspect access outcomes
 ```
 
@@ -145,3 +146,14 @@ SSLRequest or fetch a known response from an internal HTTP service.
 | `port_not_published` from the connector | the connector's router role is off (`latchet routes` says "router not enabled on the node") | run `latchet set router on` on the connector |
 | the connector cannot reach `10.20.0.5` | the customer's routing or firewall between the connector and the service | report it; the connector does not bypass the customer network |
 | a host name does not resolve | the connector's resolver has no record for `corp.internal` | use the address, or ask the customer to fix DNS for the connector |
+
+## Self-hosted
+
+On a self-hosted server, the customer’s administrator checks, proposes and applies the policy draft on the
+administration machine (see [Operate a Latchet server](<DOCS_URL>/operator/server.md)):
+
+```sh
+latchet-server --data /var/lib/latchet admin policy check latchet-policy.json
+latchet-server --data /var/lib/latchet admin policy propose latchet-policy.json
+latchet-server --data /var/lib/latchet admin policy apply <proposal-id> --yes-i-reviewed <proposal-id>
+```

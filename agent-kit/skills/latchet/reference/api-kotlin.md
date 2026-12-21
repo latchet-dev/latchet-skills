@@ -4,10 +4,6 @@ Package: `dev.latchet` (Apache-2.0), Kotlin 2.0 or newer, JDK 17. Builds an
 Android AAR (`arm64-v8a` and `x86_64`, Android 8.0 / API 26+) and a Linux
 x86_64 JVM JAR from source; see [Installing an SDK](install-sdk.md).
 
-<!-- sdk-footprint:kotlin -->
-Measured footprint on Android arm64-v8a (`v0.1.0`): **3.9 MiB** APK increment (code and resource shrinking enabled; **4.1 MiB** multi-ABI AAR) and **5.3 MiB** idle PSS increment (13.6 MiB `VmRSS` on Linux JVM; [size and memory table](<DOCS_URL>/resource-usage.md)).
-<!-- /sdk-footprint:kotlin -->
-
 Calls that wait for the network are `suspend` functions. Connections expose
 `InputStream` and `OutputStream`.
 
@@ -25,6 +21,13 @@ val node = Latchet.up(
 Pass either `stateDir` or `ephemeral = true` (`invalid_argument` otherwise).
 Keep the join key out of source control and logs. Call `node.shutdown()` from a
 coroutine; it suspends.
+
+`name` is a requested name on the first registration. In an unlocked network, if
+another node already holds that name, the control plane assigns a numbered
+suffix (such as `phone-app-2`) instead of failing; call `node.name()` (or
+`node.status().name`) to read the assigned name. In a locked network, a
+collision fails with `name_taken`. An SDK node runs inside your app process
+without a CLI daemon socket.
 
 ## Publish and serve
 
@@ -57,7 +60,9 @@ val proxy = node.proxy()                       // HTTP CONNECT and SOCKS5 on 127
 ```
 
 Run blocking `LatchetSocket` reads and writes on `Dispatchers.IO`, and close
-every socket when done.
+every socket when done. `waitClosed` confirms only that the peer's transport
+acknowledged every byte you wrote; read `inputStream` to EOF for the peer's
+reply.
 
 ### OkHttp and other HTTP clients
 
@@ -102,7 +107,8 @@ Pass the minted token to the child through its environment; never log or commit 
 ## Observe
 
 ```kotlin
-val status = node.status()          // state, node id, name, ip, peers with path and rtt
+val name = node.name()              // assigned node name (may carry a -2 suffix on collision)
+val status = node.status()          // state, node id, name, ip6, peers with path and rtt
 node.peers()
 node.whois("127.0.0.1:51234")       // the member behind a connection an exposed service saw
 Latchet.version
@@ -150,3 +156,9 @@ and `hint` (`isTimeout`, `isRetryable`). See [Handling errors](error-codes.md).
 
 Android (`arm64-v8a` and `x86_64`, API 26 or newer) and Linux x86_64 JVM are
 supported. Windows and macOS JVMs and 32-bit Android ABIs are not supported.
+
+## Size and memory
+
+<!-- sdk-footprint:kotlin -->
+Measured footprint on Android arm64-v8a (`v0.2.0` sizes & Linux JVM memory, `v0.1.0` Android arm64-v8a memory): **4.2 MiB** APK increment (code and resource shrinking enabled; **4.4 MiB** multi-ABI AAR) and **5.3 MiB** idle PSS increment (`v0.1.0`; 15.7 MiB `VmRSS` on Linux JVM; [size and memory table](<DOCS_URL>/resource-usage.md)).
+<!-- /sdk-footprint:kotlin -->

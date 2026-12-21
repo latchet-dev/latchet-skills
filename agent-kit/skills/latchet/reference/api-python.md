@@ -4,10 +4,6 @@ Package: `latchet` (Apache-2.0), Python 3.9 or newer.
 
 Install per [Installing an SDK](install-sdk.md).
 
-<!-- sdk-footprint:python -->
-Measured footprint on Linux x86_64 (`v0.1.0`): **5.0 MiB** native extension (**2.4 MiB** `.whl` archive) and **11.6 MiB** idle memory increment ([size and memory table](<DOCS_URL>/resource-usage.md)).
-<!-- /sdk-footprint:python -->
-
 The API is asyncio first; `latchet.sync` has the blocking equivalents for code
 that processes requests without an event loop.
 
@@ -33,6 +29,17 @@ asyncio.run(main())
 lives: `state_dir` keeps the key and the name across runs, `ephemeral=True` keeps
 the key in memory. Passing neither raises `LatchetError` with `invalid_argument`.
 A state directory contains `node.key`; never commit it.
+
+`name` is a requested name on the first registration. In an unlocked network, if
+another node already holds that name, the control plane assigns a numbered
+suffix (such as `api-2`) instead of failing, and logs a warning when
+`LATCHET_LOG` is set; check `node.name` for the assigned name. In a locked
+network, a collision raises `name_taken`.
+
+An SDK node runs inside your Python process and does not open a CLI daemon
+socket (`daemon.sock`), so `latchet status`, `latchet down` and `latchet doctor`
+cannot inspect or stop it. Use `node.status()`, `node.peers()` and
+`node.shutdown()` from your application.
 
 The blocking flavour:
 
@@ -68,11 +75,14 @@ await conn.write(b"select 1\n")
 # Closing only queues the FIN; wait for the peer's acknowledgement.
 await conn.close()
 await conn.wait_closed()
+reply = await conn.read(-1)
 ```
 
 `conn.close()` (or `conn.writer.close()`) closes the write side and keeps the
 read side open. `await conn.wait_closed()` returns once the peer's transport has
-acknowledged every byte written, and raises when the peer stopped reading first.
+acknowledged every byte you wrote, and raises when the peer stopped reading
+first. It covers only the write direction: read until `b""` (or `await conn.read(-1)`)
+to receive the peer's reply before calling `node.shutdown()`.
 
 ## Shut down
 
@@ -113,7 +123,7 @@ async with await httpx_client(node) as client:
 ```
 
 `httpx_client` needs the `socks` extra for `httpx`. The peer dictionary is
-`{"key", "name", "tags", "ip"}` or `None` when the request did not come through
+`{"key", "name", "tags", "ip6"}` or `None` when the request did not come through
 the exposed service.
 
 ## UDP
@@ -174,3 +184,9 @@ except latchet.LatchetError as error:
 
 The failure codes are the same ones the CLI and the Rust SDK use; see
 [Handling errors](error-codes.md).
+
+## Size and memory
+
+<!-- sdk-footprint:python -->
+Measured footprint on Linux x86_64 (`v0.2.0`): **5.2 MiB** native extension (**2.4 MiB** `.whl` archive) and **11.5 MiB** idle memory increment ([size and memory table](<DOCS_URL>/resource-usage.md)).
+<!-- /sdk-footprint:python -->

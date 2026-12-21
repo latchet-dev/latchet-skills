@@ -1,13 +1,17 @@
 # Recipe: a FastAPI or ASGI service on the network
 
-Goal: an existing ASGI service keeps listening on loopback, and one node publishes
-it inside the network. Nothing is bound to a public interface, so the service is
-reachable only through the network.
+Goal: an ASGI service keeps listening on loopback, and one node publishes it
+inside the network. Nothing is bound to a public interface.
 
 ## 1. Install the SDK
 
-Install the Python SDK per [Installing an SDK](install-sdk.md). The join key is
-**not** part of the project: the SDK reads `LATCHET_JOIN` from the environment.
+```sh
+pip install latchet
+```
+
+Python 3.9 or newer is required; see [Installing an SDK](install-sdk.md) for
+offline archives or building from source. The join key stays out of the project:
+the SDK reads it from `LATCHET_JOIN` in the environment.
 
 ## 2. Start the node with the application
 
@@ -62,18 +66,21 @@ production so the reloader does not create a second node.
 
 ## 3. Run it
 
-Inject `LATCHET_JOIN` into the service process, then start it from the
+Ask the administrator to supply a join key as `LATCHET_JOIN` for the service.
+Then start uvicorn from the
 project root:
 
 ```sh
 python3 -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Run one worker per node. For several workers, give each its own node name.
+Run this example with one worker. For multiple workers, give each its own
+state directory and node name.
 
 ## 4. Prove it without a browser
 
-From a peer node that the policy allows to reach `api:8000`:
+Ask the administrator to allow a peer to reach `api:8000`. Once approved,
+test from that peer:
 
 ```sh
 latchet doctor --json --connect api:8000     # real dial through the network
@@ -92,4 +99,4 @@ through the loopback proxy with `http://api.<suffix>:8000/`.
 | `policy_denied` on the peer | the policy does not allow peer → this node on `tcp:8000` | ask for a rule, do not bind wider |
 | `port_not_published` | `expose` was not reached, or its handle was dropped | keep the handle alive for the whole lifespan |
 | the service is reachable from the host's LAN | uvicorn was started with `--host 0.0.0.0` | bind `127.0.0.1` |
-| two nodes appear with the same name | a reloader or a second worker joined | one node per process, no reloader |
+| `already_running` | another worker holds the state directory | stop that worker or choose a different directory |

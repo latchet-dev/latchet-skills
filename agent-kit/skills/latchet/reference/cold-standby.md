@@ -1,18 +1,20 @@
 # Running a standby control plane
 
-This page describes **cold standby**: one primary `latchet-server` runs, a
+These steps are for the server administrator. This page applies to **self-hosted** `latchet-server` deployments (hosted
+networks at `https://app.latchet.dev` manage control-plane availability for
+you). It describes **cold standby**: one primary `latchet-server` runs, a
 second machine holds a restored copy, and an operator switches them manually.
 
 **At most one control plane may serve a network at any time.** Running two
-servers from copies of the same data splits the network and causes map and
+servers from copies of the same data splits the network and causes peer and
 policy divergence. Confirm the primary is stopped before starting the standby.
 
 ## The two commands
 
-- `latchet-server --data DIR admin backup --out FILE`: creates one consistent
+- `latchet-server --data <dir> admin backup --out <file>`: creates one consistent
   JSON backup bundle (mode `0600`) over the running server's local admin socket.
   Protect it like `server.key`.
-- `latchet-server --data DIR restore --from FILE`: restores the data directory
+- `latchet-server --data <dir> restore --from <file>`: restores the data directory
   with the server stopped (pass `--force` to overwrite a non-empty directory).
 
 ## Periodic backup
@@ -23,7 +25,7 @@ Run on the primary while it serves:
 latchet-server --data /srv/latchet admin backup --out /backups/latchet-backup.json
 ```
 
-Store backups off-host with mode `0600` and keep multiple generations.
+Store backups off-host with mode `0600` and keep multiple copies.
 
 ## Restore on the standby machine
 
@@ -83,5 +85,6 @@ both the primary and standby addresses:
 latchet-server --data /srv/latchet init --advertise primary.example.net --advertise standby.example.net
 ```
 
-For relay deployment, NAT configuration, and relay key rotation, see
+For server setup and relay deployment, see
+[Operate a Latchet server](<DOCS_URL>/operator/server.md) and
 [Operate a Latchet relay](<DOCS_URL>/operator/relay.md).
