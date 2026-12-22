@@ -1,6 +1,6 @@
 # Add Latchet to a project
 
-For coding agents without Agent Skills support. If yours supports skills, load
+For agents without Agent Skills support. If yours supports skills, load
 [Latchet agent skill](skills/latchet/SKILL.md) instead.
 
 Latchet puts a process on a private network, with no root and no public port.
@@ -17,7 +17,7 @@ publish. It joins with the join key in `LATCHET_JOIN`.
 - Never approve or apply a live policy. Write drafts (and, on the hosted
   service, submit them as proposals with a `propose`-scoped API token) and hand
   them to the human; only a person approves and applies policy.
-- When access is denied (`policy_denied`), submit a node-side request with
+- When access is denied (`policy_denied`, or `not_found` for a node that exists), submit a node-side request with
   `latchet request <target>:<port> --reason "<why>" --json` and attach the
   reason; check status with `latchet request --list --json`.
 
