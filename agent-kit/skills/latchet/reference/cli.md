@@ -148,12 +148,13 @@ latchet set router off --state-dir /tmp/connector1    # refuses from the next re
 latchet set relay off                                 # stop peer-relay hosting immediately
 latchet set relay on                                  # re-enable peer-relay hosting
 latchet set tun on
+latchet set exit-node on                              # this machine's traffic through an exit node
 latchet set gateway on
 latchet set local-proxy on                            # or off, or 127.0.0.1:<port>
 ```
 
-The five settings are `router`, `relay`, `tun`, `gateway` and `local-proxy`. A persistent node
-saves them in its state directory and keeps them across restarts. `router` and `relay` switch at once
+The six settings are `router`, `relay`, `tun`, `exit-node`, `gateway` and `local-proxy`. A persistent node
+saves them in its state directory and keeps them across restarts. `router`, `relay` and `exit-node` switch at once
 without restarting the daemon (`relay` defaults to `on` for eligible daemons; setting `relay off`
 tears down hosted peer-relay sessions immediately and cannot be overridden by an administrator).
 The other three make the daemon start the node again inside its own process, which
@@ -161,17 +162,25 @@ takes a few seconds and keeps the identity of the node. If the new setting canno
 start, for example because there is no permission for TUN, the node goes back to
 the previous settings and `latchet set` prints why. `tun` and `gateway` need the
 permission the installer grants with `--tun` and `--gateway`. A setting that the
-start command (`latchet up --tun`, `--gateway`, `--router`, `--relay`, `--local-proxy`,
+start command (`latchet up --tun`, `--exit-node`, `--gateway`, `--router`, `--relay`, `--local-proxy`,
 `LATCHET_ROUTER`, `LATCHET_RELAY`, `LATCHET_LOCAL_PROXY`) or the `--config` file declares wins at
 every start, and `latchet set` refuses to change it; change it where the node is
 started. With no daemon running, `latchet set` saves the setting for the next start.
 
-On a node started with `--ephemeral`, `latchet set` can change `router` and
-`relay` until the node stops. Pass `--tun`, `--gateway` or `--local-proxy` at
+`exit-node` sends the traffic of this machine that no more specific route claims
+through the router of an approved route to `0.0.0.0/0`. It is off until you turn
+it on, needs TUN mode, and works on Linux and macOS. While it is on, `latchet
+status` shows an `exit` line that names the router, or says why the exit node
+does not work. While it is off and such a route exists, `latchet routes` prints
+the command that turns it on. See
+[Recipe: send all of a machine's traffic through an exit node](recipe-full-tunnel-linux.md).
+
+On a node started with `--ephemeral`, `latchet set` can change `router`,
+`exit-node` and `relay` until the node stops. Pass `--tun`, `--gateway` or `--local-proxy` at
 startup.
 
 `latchet status` prints one line with the current values, for example
-`settings router off, tun off, gateway off, local-proxy off, relay on`, plus a
+`settings router off, tun off, exit-node off, gateway off, local-proxy off, relay on`, plus a
 `Peer relay:` line. Both `excluded_admin` and `ineligible` in JSON appear as
 `Peer relay: ineligible`. The server checks settings and network conditions.
 Sessions share spare bandwidth without a fixed cap. The daemon
@@ -208,7 +217,7 @@ Output of `latchet status --json`, trimmed to the fields explained below:
 
 ```json
 {
-  "version": "0.2.5",
+  "version": "0.2.6",
   "node": "<node-id>",
   "name": "api",
   "ip6": "fd66:7ced:345f:fe6f:c4bb:5270:641a:4b75",
@@ -217,6 +226,7 @@ Output of `latchet status --json`, trimmed to the fields explained below:
   "control_kx": "X25519MLKEM768",
   "ready": true,
   "peers": 2,
+  "shared_peers": 0,
   "published": 1,
   "router": false,
   "routes_waiting": ["crm-db"],
@@ -226,10 +236,12 @@ Output of `latchet status --json`, trimmed to the fields explained below:
     "dns_address": "100.127.255.53"
   },
   "access": {"mode": "tun", "wanted": "tun"},
+  "exit_node": {"enabled": true, "state": "active", "router": "gateway1"},
   "settings": {
     "router": false,
     "relay": true,
     "tun": true,
+    "exit_node": true,
     "gateway": false,
     "local_proxy": "127.0.0.1:7378"
   },
@@ -262,6 +274,7 @@ Output of `latchet peers --json`, one peer shown:
       "name": "db",
       "ip6": "fd66:7ced:345f:79e4:ca67:f502:90aa:a342",
       "tun_addr": "100.127.86.240",
+      "shared": false,
       "online": true,
       "path": "direct",
       "rtt_ms": 3,
@@ -279,9 +292,18 @@ Output of `latchet peers --json`, one peer shown:
 connection and of the live session with that peer: `X25519MLKEM768` is the
 post-quantum hybrid, `X25519` is the classical group a node or peer without
 the hybrid falls back to. `kx` is absent while there is no session.
+A peer with `shared` set is a node of another network that this node is shared
+with. `shared_peers` counts them. `latchet peers` marks them `(from another
+network)`.
 `notice` is a message for the person running the node, for example that the
 node's protocol version will stop being supported. `latchet status` prints it as
 a `notice` line. It is absent when there is nothing to say.
+
+`exit_node.enabled` is the `exit-node` setting and `exit_node.state` what happens:
+`off`; `active` when this machine's traffic goes through `router`; `partial` when
+another VPN or proxy app takes some of it; `no_route` when no approved exit route
+names this node; `not_working` otherwise. `reason` says why for the last three.
+With `off`, `router` names the exit node this machine could use, if there is one.
 
 `ready` is `true` once the node is registered and has the network's list of
 peers, which is when it can reach them. Check it instead of the state word.
@@ -393,6 +415,34 @@ declaration, or start without it and run `expose del` or `forward del`.
 has the same entries under `saved`. A saved forward whose peer is not visible
 yet is retried until it starts; a saved port or forward that cannot
 start for another reason is logged and kept.
+
+### Every TCP port at once
+
+```sh
+latchet expose add all
+latchet expose del all
+```
+
+`expose add all` publishes every TCP port of the machine, each forwarded to the
+same port of `127.0.0.1`. That includes services started later and services that
+listen only on `127.0.0.1` because they trust local users, such as a database
+without a password. The network policy still decides who may connect, and a new
+network's policy allows every node, so check the policy first.
+
+- Nothing is published until you run it. It is saved like any other port and
+  comes back at the next start; `expose del all` ends it.
+- A port published on its own keeps its own target, and stays published after
+  `expose del all`.
+- A port nothing listens on is refused as `port_not_published`. So are the ports
+  that this node's own `forward`, `proxy` and local proxy listen on.
+- Other nodes connect by port number. `latchet peers` and the dashboard list only
+  ports published on their own, and only those can be opened to the internet.
+- UDP ports, `--target`, `--as` and `--proxy-protocol` are not available with
+  `all`; publish those ports one by one.
+
+`'*'` in quotes means the same as `all`. In `expose list --json` it is the entry
+`{"proto": "tcp", "all": true, "local": "127.0.0.1"}`, and `services --json` and
+`status --json` have `"all_tcp": true`.
 
 ### Several ports at once
 
@@ -652,7 +702,7 @@ file (see
 
 `doctor` runs `token`, `control`, `proxy`, `relay`, `path`, `policy`,
 `services`, and optional `connect:<node>:<port>` checks, plus `routes`/`router`,
-`tun-*`, and `local-proxy`/`proxy-app` checks when those features are active
+`exit-node`, `tun-*`, and `local-proxy`/`proxy-app` checks when those features are active
 (exit status 1 on failure; see [The checks](<DOCS_URL>/troubleshooting.md#the-checks-latchet-doctor---json-runs)):
 
 ```json

@@ -93,7 +93,7 @@ Payloads above `latchet::MAX_UDP_PAYLOAD` (65,507 bytes) fail with
 node.node_id();               // NodeId
 node.name();                  // Option<String>
 node.network();               // Option<NetworkInfo>
-node.peers();                 // Vec<PeerInfo> { key, name, tags, ip6 }
+node.peers();                 // Vec<PeerInfo> { key, name, tags, ip6, shared }
 node.status();                // Status { state, node_id, name, ip6, network, map_version, peers }
 node.whois(source_addr)?;     // peer behind a local address of an exposed stream
 latchet::version();           // product version string
@@ -149,7 +149,7 @@ commit it.
 
 Every failure is `latchet::Error` with `code: ErrorCode`, `message: String`,
 and `hint: String`. Match on `code` (`code.as_str()`); see
-[Handling errors](error-codes.md) and [Guardrails](guardrails.md).
+[Handling errors](error-codes.md)<!-- agent-only --> and [Guardrails](guardrails.md)<!-- /agent-only -->.
 
 ## Size and memory
 

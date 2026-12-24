@@ -2,7 +2,7 @@
 
 Module: `latchet.dev/latchet` (Apache-2.0). `v0.2.3` and older need Go 1.21 and
 cgo; later releases need Go 1.24 and build [with or without cgo](#builds).
-Install per [Installing an SDK](install-sdk.md) with `go get latchet.dev/latchet@v0.2.5`.
+Install per [Installing an SDK](install-sdk.md) with `go get latchet.dev/latchet@v0.2.6`.
 
 ## Join
 
@@ -84,15 +84,17 @@ httpURL, socksURL, err := node.ProxyURLs()          // both loopback proxies
 url, err := node.Proxy()                            // HTTP CONNECT URL only
 ```
 
-Call `conn.WaitClosed()` after `CloseWrite()` to wait until the peer's
-transport acknowledges all bytes you wrote. `WaitClosed()` covers only the write
-direction; read from `conn` until `io.EOF` before closing the connection or
-calling `node.Close()` if you expect a reply:
+`Dial` returns `net.Conn`; assert it to `*latchet.Conn` to call `CloseWrite()`
+and `WaitClosed()`. Call `conn.WaitClosed()` after `CloseWrite()` to wait until
+the peer's transport acknowledges all bytes you wrote. `WaitClosed()` covers
+only the write direction; read from `conn` until `io.EOF` before closing the
+connection or calling `node.Close()` if you expect a reply:
 
 ```go
-conn, err := node.Dial(ctx, "db", 5432)
+rawConn, err := node.Dial(ctx, "db", 5432)
 if err != nil { return err }
-defer conn.Close()
+defer rawConn.Close()
+conn := rawConn.(*latchet.Conn)
 if _, err := conn.Write(request); err != nil { return err }
 if err := conn.CloseWrite(); err != nil { return err }
 if err := conn.WaitClosed(); err != nil { return err }
@@ -195,6 +197,8 @@ A build without cgo has these differences:
 - It refuses a [locked network](<DOCS_URL>/spec/lock.md): `Up` fails with `unsupported`,
   for a join key of a locked network and for a state directory that was used in one.
 - Packet mode (`-tags latchet_packet`) fails with `unsupported`.
+- It cannot be [shared into another network](<DOCS_URL>/spec/sharing.md). It can
+  reach a node that another network shares with its own.
 - `Version()` ends in `(go)`, and `Commit()` is the module's own commit, or
   `unknown` when the build did not record one.
 
