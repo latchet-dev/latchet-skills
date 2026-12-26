@@ -2,7 +2,7 @@
 
 Module: `latchet.dev/latchet` (Apache-2.0). `v0.2.3` and older need Go 1.21 and
 cgo; later releases need Go 1.24 and build [with or without cgo](#builds).
-Install per [Installing an SDK](install-sdk.md) with `go get latchet.dev/latchet@v0.2.6`.
+Install per [Installing an SDK](install-sdk.md) with `go get latchet.dev/latchet@v0.2.7`.
 
 ## Join
 
@@ -101,7 +101,7 @@ if err := conn.WaitClosed(); err != nil { return err }
 reply, err := io.ReadAll(conn)
 ```
 
-`Node.Close()` stops accepting new streams and waits up to
+`Node.Close()` (alias `Node.Shutdown()`) stops accepting new streams and waits up to
 `Options.ShutdownTimeout` (default 2 s) for in-flight bytes to flush.
 
 `HTTPClient()` and `HTTPTransport()` dial through the node (ignoring host
@@ -131,6 +131,8 @@ Payloads above `latchet.MaxUDPPayload` (65,507 bytes) fail with
 
 ```go
 db, err := node.DialVia(ctx, "connector1", "10.20.0.5", 5432)
+dns, err := node.DialUDPVia(ctx, "connector1", "10.20.0.7", 9300)
+routes, err := node.Routes()   // []RouteInfo { Name, Via, Targets, Ports, Standby }
 ```
 
 A routed target is an IPv4 address or a host name, resolved once by the router.
@@ -156,7 +158,16 @@ name, err := node.Name()
 peer, err := node.Whois(localAddress)   // caller behind an exposed connection
 version := latchet.Version()
 commit := latchet.Commit()
+
+events, err := node.Events(ctx)
+for event := range events {
+	if event.Kind == "lagged" {
+		status, _ = node.Status()   // events were dropped
+	}
+}
 ```
+
+The `Events` channel closes when `ctx` is cancelled or the node closes.
 
 Use `node.SetPowerMode(latchet.PowerForeground)`, `latchet.PowerBackground`,
 or `latchet.PowerSilent` to reduce idle probing or pause control and data
@@ -205,5 +216,5 @@ A build without cgo has these differences:
 ## Size and memory
 
 <!-- sdk-footprint:go -->
-Measured footprint on Linux amd64 (`v0.2.0`): **6.8 MiB** binary increment by default (**6.2 MiB** with `go build -ldflags="-s -w"`; 8.1 MiB / 5.6 MiB stripped on macOS arm64) and **6.3 MiB** idle memory increment ([size and memory table](<DOCS_URL>/resource-usage.md)).
+Measured footprint on Linux amd64 (`v0.2.0` sizes, `v0.2.7` memory): **6.8 MiB** binary increment by default (**6.2 MiB** with `go build -ldflags="-s -w"`; 8.1 MiB / 5.6 MiB stripped on macOS arm64) and **6.4 MiB** idle memory increment ([size and memory table](<DOCS_URL>/resource-usage.md)).
 <!-- /sdk-footprint:go -->

@@ -6,7 +6,7 @@ accepts these global flags:
 | Flag | Meaning |
 |---|---|
 | `--json` | Print one JSON object instead of human text. Every value below is the JSON form. |
-| `--state-dir <dir>` | State directory for the daemon socket and node identity (also read from `LATCHET_STATE_DIR`). `latchet up` defaults to the platform user state directory, and refuses to start a second daemon when a system (`/var/lib/latchet` on Linux/macOS, `%ProgramFiles%\Latchet\state` on Windows) or per-user (`~/.latchet`, `%LOCALAPPDATA%\Latchet\state`) installation is already present unless `--state-dir` is explicit. Client commands (`status`, `login`, `down`, `logout`, and others) prefer a running daemon and otherwise default to an installed per-user or system service directory (even when empty or deleted) when `--state-dir` is omitted. |
+| `--state-dir <dir>` | State directory for the daemon socket and node identity (also read from `LATCHET_STATE_DIR`). `latchet up` defaults to the platform user state directory, and refuses to start a second daemon when a system (`/var/lib/latchet` on Linux/macOS, `%ProgramData%\Latchet\state` on Windows) or per-user (`~/.latchet`, `%LOCALAPPDATA%\Latchet\state`) installation is already present unless `--state-dir` is explicit. Client commands (`status`, `login`, `down`, `logout`, and others) prefer a running daemon and otherwise default to an installed per-user or system service directory (even when empty or deleted) when `--state-dir` is omitted. |
 | `--join <key>` | Join key, in the full form or the short `latchet1_` form. Prefer the `LATCHET_JOIN` environment variable; the flag reads it by default. |
 
 With `--json`, an error is one object printed on standard output, with exit
@@ -115,6 +115,7 @@ latchet peers --json --state-dir /tmp/state-api
 latchet services --json --state-dir /tmp/state-api
 latchet down --state-dir /tmp/state-api
 latchet logout --state-dir /tmp/state-api           # leave the network, then stop
+latchet update                                      # move this machine to the latest release
 latchet uninstall                                   # remove service and binary, keep state
 latchet uninstall --purge --yes --json              # also log out and delete state/config
 ```
@@ -181,8 +182,8 @@ startup.
 
 `latchet status` prints one line with the current values, for example
 `settings router off, tun off, exit-node off, gateway off, local-proxy off, relay on`, plus a
-`Peer relay:` line. Both `excluded_admin` and `ineligible` in JSON appear as
-`Peer relay: ineligible`. The server checks settings and network conditions.
+`relay` line. Both `excluded_admin` and `ineligible` in JSON appear as
+`relay    ineligible`. The server checks settings and network conditions.
 Sessions share spare bandwidth without a fixed cap. The daemon
 prioritizes its own traffic and counts congestion drops in `dropped_congestion`.
 A setting declared at
@@ -217,7 +218,7 @@ Output of `latchet status --json`, trimmed to the fields explained below:
 
 ```json
 {
-  "version": "0.2.6",
+  "version": "0.2.7",
   "node": "<node-id>",
   "name": "api",
   "ip6": "fd66:7ced:345f:fe6f:c4bb:5270:641a:4b75",
@@ -720,6 +721,55 @@ file (see
 
 Pass `--report [<path>]` to write a redacted diagnostic JSON file (default
 `latchet-doctor-report.json`, mode `0600` owner-only, capped at 256 KiB; never sent over the network).
+
+## Policy diagnostics
+
+Inspect policy decisions and validate drafts locally against the running daemon's network map:
+
+```sh
+latchet policy explain <src> <dst> tcp:<port>          # human summary of verdict, publication, and reason
+latchet policy explain self db tcp:5432 --json         # structured ExplainView JSON
+latchet policy draft-check latchet-policy.json --json  # validate draft, run self tests, and diff locally
+cat latchet-policy.json | latchet policy draft-check - --json
+```
+
+Both commands are strictly read-only and advisory: they evaluate only what this node can observe from its local network map (peers and routes visible to this node). `latchet policy draft-check` exits 0 when `valid` is `true` and 1 when `valid` is `false`. It prints `widening: yes` only when it observes added local access, or a declared route or public ingress that affects this node and is not already in force. A declared route or public ingress that does not affect this node, or is already in force, prints `widening: unknown`. For an authoritative network-wide check, submit a proposal on the hosted service or run `latchet-server --data <dir> admin policy explain` on a self-hosted control host.
+
+## Update
+
+```sh
+latchet update                                      # to the latest release
+latchet update --version 0.2.7                      # to a given release
+```
+
+It checks the signature of the release against the release keys in the program,
+then runs the installer of that release, which restarts the node. If the
+signature does not verify, nothing changes. The node keeps its identity, settings and published ports. When the latest
+release is already installed, nothing changes and the node keeps running. A
+system install needs root, so `sudo` may ask for your password; in a script, run
+the command as root.
+
+Connections through the node end when it restarts. On Linux and macOS the update
+goes on even if your SSH session is one of them; connect again after a few
+seconds.
+
+When the control plane knows a newer release, `latchet status` names it and
+prints the command (`update_available` in `--json`, absent when there is none).
+
+Releases before 0.2.7 cannot be installed this way; use the installer for them.
+
+Only an installation made by the installer can update itself. Anything else,
+such as a container, answers `unsupported`; pull the new image there.
+
+Output of `latchet update --json`:
+
+```json
+{"from": "0.2.7", "to": "0.2.8", "updated": true}
+```
+
+`updated` is `false` when the latest release already runs, or when the installer
+failed; the command then exits with a non-zero status. What the installer prints
+goes to standard error.
 
 ## Uninstall
 
